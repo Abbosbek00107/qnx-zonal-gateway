@@ -76,7 +76,7 @@
             "id": "app",
             "type": "pickString",
             "description": "Program to run on QNX",
-            "options": ["zgw-info"],
+            "options": ["zgw-info", "devc-vcan"],
             "default": "zgw-info"
         },
         {

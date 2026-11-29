@@ -49,9 +49,13 @@ LDLIBS  :=
 # --- Components --------------------------------------------------------------
 # Every directory listed here is src/<name>/*.c -> $(OUT)/bin/<name>.
 # Per-app extra libraries can be given as <name>_LDLIBS := -lfoo
-APPS := zgw-info
+APPS := zgw-info devc-vcan
 
 # --- Rules -------------------------------------------------------------------
+# `make` with no target builds the first rule it sees; the template below defines
+# rules, so pin the default explicitly.
+.DEFAULT_GOAL := all
+
 define APP_template
 $(1)_SRCS := $$(wildcard src/$(1)/*.c)
 $(1)_OBJS := $$(patsubst src/%.c,$(OUT)/obj/%.o,$$($(1)_SRCS))
