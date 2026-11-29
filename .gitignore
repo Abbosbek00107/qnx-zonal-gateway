@@ -1,0 +1,20 @@
+# Build output
+/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editors / OS
+.vscode/*.log
+.vscode/ipch/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Never commit raw vehicle data or firmware - see data/README.md
+/data/private/
+*.img
+*.bin
+*.blf

@@ -1,0 +1,9 @@
+{
+    "recommendations": [
+        "ms-vscode-remote.remote-wsl",
+        "ms-vscode.cpptools",
+        "ms-python.python",
+        "editorconfig.editorconfig",
+        "timonwong.shellcheck"
+    ]
+}

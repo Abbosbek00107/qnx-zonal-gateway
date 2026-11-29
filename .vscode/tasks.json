@@ -1,0 +1,89 @@
+{
+    // Every task runs inside WSL (open this folder with the "WSL" extension).
+    // scripts/env.sh loads the QNX SDP 8.0 toolchain, so no manual setup is needed.
+    "version": "2.0.0",
+    "options": {
+        "shell": { "executable": "/bin/bash", "args": ["-c"] }
+    },
+    "tasks": [
+        {
+            "label": "QNX: Build",
+            "type": "shell",
+            "command": "source scripts/env.sh && make",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "QNX: Build (release)",
+            "type": "shell",
+            "command": "source scripts/env.sh && make BUILD=release",
+            "group": "build",
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "QNX: Clean",
+            "type": "shell",
+            "command": "make clean",
+            "problemMatcher": []
+        },
+        {
+            "label": "QNX: Deploy to target",
+            "type": "shell",
+            "command": "scripts/deploy.sh",
+            "dependsOn": "QNX: Build",
+            "problemMatcher": []
+        },
+        {
+            "label": "QNX: Run on target",
+            "type": "shell",
+            "command": "scripts/run.sh ${input:app} ${input:args}",
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "QNX: Prepare debug",
+            "type": "shell",
+            "command": "scripts/debug-server.sh",
+            "dependsOn": "QNX: Deploy to target",
+            "problemMatcher": []
+        },
+        {
+            "label": "VM: Start",
+            "type": "shell",
+            "command": "scripts/vm.sh start",
+            "problemMatcher": []
+        },
+        {
+            "label": "VM: Stop",
+            "type": "shell",
+            "command": "scripts/vm.sh stop",
+            "problemMatcher": []
+        },
+        {
+            "label": "VM: Status",
+            "type": "shell",
+            "command": "scripts/vm.sh status",
+            "problemMatcher": []
+        },
+        {
+            "label": "VM: Shell on target",
+            "type": "shell",
+            "command": "scripts/vm.sh ssh",
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "app",
+            "type": "pickString",
+            "description": "Program to run on QNX",
+            "options": ["zgw-info"],
+            "default": "zgw-info"
+        },
+        {
+            "id": "args",
+            "type": "promptString",
+            "description": "Arguments",
+            "default": "-n 2000 -i 1000 -p 50"
+        }
+    ]
+}

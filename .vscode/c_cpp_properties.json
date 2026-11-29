@@ -1,0 +1,16 @@
+{
+    "configurations": [
+        {
+            "name": "QNX 8.0 x86_64",
+            "compilerPath": "${env:HOME}/qnx800/host/linux/x86_64/usr/bin/x86_64-pc-nto-qnx8.0.0-gcc",
+            "includePath": [
+                "${workspaceFolder}/src/common/include",
+                "${env:HOME}/qnx800/target/qnx/usr/include"
+            ],
+            "defines": ["__QNX__", "__QNXNTO__"],
+            "cStandard": "gnu11",
+            "intelliSenseMode": "linux-gcc-x64"
+        }
+    ],
+    "version": 4
+}

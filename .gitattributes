@@ -1,0 +1,5 @@
+# Sources are edited on Windows but built in Linux/QNX: always store LF.
+* text=auto eol=lf
+*.sh  text eol=lf
+*.png binary
+*.jpg binary

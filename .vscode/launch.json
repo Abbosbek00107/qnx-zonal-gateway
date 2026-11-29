@@ -1,0 +1,45 @@
+{
+    // Remote debugging on the QNX target:
+    //   VS Code -> ntox86_64-gdb (WSL) -> TCP -> pdebug (QNX) -> your program
+    // Press F5, pick the program, and breakpoints work as on a local app.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug on QNX",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/x86_64-debug/bin/${input:app}",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "miDebuggerPath": "${env:HOME}/qnx800/host/linux/x86_64/usr/bin/ntox86_64-gdb",
+            // cpptools cannot derive the CPU from the QNX gdb target triple
+            // (x86_64-nto-qnx8.0.0) and fails with "Specified argument was out of the
+            // range of valid values (Parameter 'arch')" unless it is given explicitly.
+            "targetArchitecture": "x86_64",
+            "preLaunchTask": "QNX: Prepare debug",
+            // Load symbols before connecting so gdb knows the binary's architecture.
+            "customLaunchSetupCommands": [
+                { "text": "file ${workspaceFolder}/build/x86_64-debug/bin/${input:app}" },
+                { "text": "set architecture i386:x86-64" },
+                { "text": "source ${workspaceFolder}/build/target.gdb" },
+                { "text": "set nto-executable /data/zgw/bin/${input:app}" }
+            ],
+            "launchCompleteCommand": "exec-run",
+            // stopAtEntry is ignored with customLaunchSetupCommands - set a breakpoint.
+            "stopAtEntry": false,
+            "setupCommands": [
+                { "text": "-enable-pretty-printing", "ignoreFailures": true }
+            ]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "app",
+            "type": "pickString",
+            "description": "Program to debug on QNX",
+            "options": ["zgw-info"],
+            "default": "zgw-info"
+        }
+    ]
+}
