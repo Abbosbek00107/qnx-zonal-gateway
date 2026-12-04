@@ -38,7 +38,7 @@
             "id": "app",
             "type": "pickString",
             "description": "Program to debug on QNX",
-            "options": ["zgw-info", "devc-vcan"],
+            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
             "default": "zgw-info"
         }
     ]

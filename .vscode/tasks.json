@@ -69,6 +69,49 @@
             "type": "shell",
             "command": "scripts/vm.sh ssh",
             "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Start stack (build + deploy)",
+            "type": "shell",
+            "command": "source scripts/env.sh && make && scripts/deploy.sh && scripts/stack.sh start",
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Start stack (naive gateway)",
+            "type": "shell",
+            "command": "scripts/stack.sh start -N",
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Stop stack",
+            "type": "shell",
+            "command": "scripts/stack.sh stop",
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Stack status + logs",
+            "type": "shell",
+            "command": "scripts/stack.sh status && scripts/stack.sh logs",
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Dashboard (http://localhost:8080)",
+            "type": "shell",
+            "command": "python3 host/dashboard/server.py",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Benchmark (prioritised vs naive)",
+            "type": "shell",
+            "command": "scripts/bench.sh 10",
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: Host unit tests",
+            "type": "shell",
+            "command": "python3 host/tests/test_dbc.py",
+            "problemMatcher": []
         }
     ],
     "inputs": [
@@ -76,7 +119,7 @@
             "id": "app",
             "type": "pickString",
             "description": "Program to run on QNX",
-            "options": ["zgw-info", "devc-vcan"],
+            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
             "default": "zgw-info"
         },
         {
