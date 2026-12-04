@@ -16,7 +16,8 @@ SERVICES="zgw-watchdog zgw-telemetry zgw-comfort zgw-ids zgw-gateway devc-vcan"
 start() {
     # The watchdog (if built) launches and supervises the services itself;
     # otherwise start them one by one.
-    zgw_ssh "mkdir -p /tmp/zgw; slay -f $SERVICES 2>/dev/null; sleep 0.3
+    zgw_ssh "mkdir -p /tmp/zgw; rm -f /tmp/zgw/*.log; slay -f zgw-watchdog 2>/dev/null; sleep 0.3
+        slay -f $SERVICES 2>/dev/null; sleep 0.3
         if [ -x $BIN/zgw-watchdog ]; then
             cd $BIN && nohup ./zgw-watchdog -c $ZGW_TARGET_DIR/etc/services.conf -- $* \
                 >/tmp/zgw/zgw-watchdog.log 2>&1 </dev/null &
@@ -34,7 +35,8 @@ start() {
 }
 
 stop() {
-    zgw_ssh "slay -f $SERVICES 2>/dev/null; true"
+    # Watchdog first, otherwise it would restart what we stop.
+    zgw_ssh "slay -f zgw-watchdog 2>/dev/null; sleep 0.3; slay -f $SERVICES 2>/dev/null; true"
     echo "stack stopped"
 }
 

@@ -7,6 +7,7 @@
  *   zgw-ctl release [0x100]       lift one / all quarantines
  *   zgw-ctl alerts                IDS alerts
  *   zgw-ctl ids                   IDS statistics
+ *   zgw-ctl services              watchdog: service states and restarts
  *
  * Each command is one MsgSend() to a name registered with name_attach().
  *
@@ -19,6 +20,7 @@
 #include <sys/dispatch.h>
 
 #include "zgw/ipc.h"
+#include "zgw/watchdog.h"
 #include "zgw/zgw.h"
 
 static int gw_coid = -1;
@@ -117,10 +119,35 @@ static int cmd_ids(void)
     return EXIT_SUCCESS;
 }
 
+static int cmd_services(void)
+{
+    static int wd_coid = -1;
+    struct zgw_msg_hdr req = {.type = ZGW_MSG_WD_GET_STATUS};
+    struct zgw_wd_status st;
+    if (request(&wd_coid, ZGW_WATCHDOG_NAME, &req, sizeof(req), &st, sizeof(st)) != 0) {
+        return EXIT_FAILURE;
+    }
+    printf("  service          pid       state     restarts  last heartbeat\n");
+    for (unsigned i = 0; i < st.count; i++) {
+        const struct zgw_wd_service *s = &st.service[i];
+        printf("  %-15s %8d  %-9s %8u  ", s->name, s->pid, zgw_wd_state_name(s->state),
+               s->restarts);
+        if (s->last_beat_ms || s->state == ZGW_WD_RUNNING) {
+            printf("%u ms ago\n", s->last_beat_ms);
+        } else {
+            printf("-\n");
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "stats";
 
+    if (strcmp(cmd, "services") == 0) {
+        return cmd_services();
+    }
     if (strcmp(cmd, "stats") == 0) {
         return cmd_stats();
     }
@@ -145,7 +172,7 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "ids") == 0) {
         return cmd_ids();
     }
-    fprintf(stderr, "usage: %s stats|reset|quarantine ID [ms]|release [ID]|alerts|ids\n",
+    fprintf(stderr, "usage: %s stats|reset|quarantine ID [ms]|release [ID]|alerts|ids|services\n",
             argv[0]);
     return EXIT_FAILURE;
 }
