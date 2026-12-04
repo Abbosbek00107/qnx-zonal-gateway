@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QNX Zonal Gateway</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>QNX Zonal Gateway</h1>
+    <span class="sub">real-time routing &middot; CAN intrusion detection &middot; QNX 8.0</span>
+  </div>
+  <div class="hstat">
+    <span id="conn" class="pill bad">● no telemetry</span>
+    <span id="mode" class="pill">–</span>
+    <span id="uptime" class="muted">–</span>
+  </div>
+</header>
+
+<main>
+  <!-- Vehicle ---------------------------------------------------------- -->
+  <section class="card vehicle">
+    <h2>Vehicle <small>chassis bus vcan0</small></h2>
+    <div class="speed"><span id="v-speed">0</span><small>km/h</small></div>
+    <div class="kv">
+      <div><label>RPM</label><b id="v-rpm">–</b></div>
+      <div><label>Gear</label><b id="v-gear">–</b></div>
+      <div><label>Steering</label><b id="v-steer">–</b></div>
+      <div><label>Throttle</label><b id="v-thr">–</b></div>
+    </div>
+    <label>Brake pressure <b id="v-brake-val">0 bar</b></label>
+    <div class="bar"><div id="v-brake" class="fill"></div></div>
+    <div class="flags">
+      <span id="f-abs" class="flag">ABS</span>
+      <span id="f-rear" class="flag" title="ESC_Brake.BrakePedal as received by the rear zone (vcan2), via the safety path">Rear brake light</span>
+    </div>
+  </section>
+
+  <!-- Gateway latency -------------------------------------------------- -->
+  <section class="card latency">
+    <h2>Gateway latency <small>ingress &rarr; forwarded, per 100 ms</small></h2>
+    <div class="tiles">
+      <div class="tile" id="t-safety"></div>
+      <div class="tile" id="t-comfort"></div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart" height="220" role="img" aria-label="Gateway latency over the last 30 seconds, log scale"></canvas>
+      <div id="tip" class="tip" hidden></div>
+    </div>
+    <div class="legend">
+      <span><i class="sw safety"></i>safety path (average)</span>
+      <span><i class="sw comfort"></i>comfort path (average)</span>
+      <span><i class="sw deadline"></i>1 ms safety deadline</span>
+    </div>
+  </section>
+
+  <!-- Scenario controls ------------------------------------------------ -->
+  <section class="card controls">
+    <h2>Scenarios</h2>
+    <div class="group">
+      <label>Vehicle traffic</label>
+      <div class="btns">
+        <button data-post="/api/sim" data-body='{"on":true}'>Start simulator</button>
+        <button data-post="/api/sim" data-body='{"on":false}'>Stop</button>
+      </div>
+    </div>
+    <div class="group">
+      <label>Gateway scheduling</label>
+      <div class="btns">
+        <button data-post="/api/mode" data-body='{"naive":false}'>Prioritised</button>
+        <button data-post="/api/mode" data-body='{"naive":true}'>Naive (no priorities)</button>
+      </div>
+    </div>
+    <div class="group">
+      <label>Overload — runaway app at FIFO 20 on every core</label>
+      <div class="btns">
+        <button class="warn" data-post="/api/load" data-body='{"seconds":15,"prio":20}'>CPU overload 15 s</button>
+        <button data-post="/api/reset" data-body='{}'>Reset stats</button>
+      </div>
+    </div>
+    <div class="group">
+      <label>Fault injection — watchdog recovery</label>
+      <div class="btns">
+        <button class="warn" data-post="/api/fault" data-body='{"kind":"crash-ids"}'>Crash IDS</button>
+        <button class="warn" data-post="/api/fault" data-body='{"kind":"hang-gateway"}'>Hang gateway</button>
+      </div>
+    </div>
+    <div class="group">
+      <label>Attacks (5 s)</label>
+      <div class="btns">
+        <button class="danger" data-attack="spoof-speed">Spoof speed</button>
+        <button class="danger" data-attack="spoof-speed-smart">Smart spoof</button>
+        <button class="danger" data-attack="replay">Replay brake</button>
+        <button class="danger" data-attack="flood">Bus flood</button>
+        <button class="danger" data-attack="unknown">Diagnostic probe</button>
+        <button class="danger" data-attack="hu-brake">Head unit &rarr; brake</button>
+      </div>
+    </div>
+    <ul id="events" class="events"></ul>
+  </section>
+
+  <!-- IDS -------------------------------------------------------------- -->
+  <section class="card ids">
+    <h2>Intrusion detection <small id="ids-state"></small></h2>
+    <div id="ids-counts" class="counts"></div>
+    <ul id="alerts" class="alerts"><li class="muted">no alerts</li></ul>
+  </section>
+
+  <!-- Comfort ---------------------------------------------------------- -->
+  <section class="card comfort">
+    <h2>Climate <small>HVAC ECU on vcan1</small></h2>
+    <div class="hvac">
+      <div class="cabin"><label>Cabin</label><span id="c-cabin">–</span></div>
+      <div class="target">
+        <button class="round" data-hvac-step="-0.5" aria-label="Lower temperature">−</button>
+        <div><label>Set</label><span id="c-target">–</span></div>
+        <button class="round" data-hvac-step="0.5" aria-label="Raise temperature">+</button>
+      </div>
+    </div>
+    <label>Fan <b id="c-fan-val"></b></label>
+    <input type="range" min="0" max="7" step="1" id="c-fan" data-hvac="FanLevel">
+    <div class="btns toggles">
+      <button data-hvac-toggle="AcOn">A/C</button>
+      <button data-hvac-toggle="Recirc">Recirculation</button>
+    </div>
+    <div class="seg" id="c-mode">
+      <button data-hvac-set="AirMode" data-v="0">Face</button>
+      <button data-hvac-set="AirMode" data-v="1">Feet</button>
+      <button data-hvac-set="AirMode" data-v="2">Face+Feet</button>
+      <button data-hvac-set="AirMode" data-v="3">Defrost</button>
+    </div>
+    <div class="muted small">Compressor <b id="c-comp">–</b> &middot; outside <b id="c-out">–</b></div>
+  </section>
+
+  <section class="card audio">
+    <h2>Audio <small>amplifier on vcan1</small></h2>
+    <div class="vol"><span id="a-eff">–</span><small>effective volume</small></div>
+    <label>Volume <b id="a-vol-val"></b></label>
+    <input type="range" min="0" max="40" step="1" id="a-vol" data-audio="Volume">
+    <div class="seg" id="a-src">
+      <button data-audio-set="Source" data-v="0">FM</button>
+      <button data-audio-set="Source" data-v="1">Bluetooth</button>
+      <button data-audio-set="Source" data-v="2">USB</button>
+      <button data-audio-set="Source" data-v="3">AUX</button>
+    </div>
+    <label>Bass <b id="a-bass-val"></b></label>
+    <input type="range" min="-10" max="10" step="1" id="a-bass" data-audio="Bass">
+    <label>Treble <b id="a-treble-val"></b></label>
+    <input type="range" min="-10" max="10" step="1" id="a-treble" data-audio="Treble">
+    <div class="btns toggles">
+      <button data-audio-toggle="Mute">Mute</button>
+      <button data-audio-toggle="SpeedComp" title="Volume rises with vehicle speed (needs ECM_Vehicle via the gateway)">Speed compensation</button>
+    </div>
+  </section>
+
+  <!-- System ----------------------------------------------------------- -->
+  <section class="card system">
+    <h2>QNX services <small>supervised by zgw-watchdog</small></h2>
+    <table id="services"><thead><tr><th>service</th><th>state</th><th>pid</th><th>restarts</th><th>heartbeat</th></tr></thead><tbody></tbody></table>
+    <h2 class="mt">Buses</h2>
+    <table id="buses"><thead><tr><th>bus</th><th>frames</th><th>from host</th><th>overruns</th><th>readers</th></tr></thead><tbody></tbody></table>
+    <div id="drops" class="muted small mt"></div>
+  </section>
+</main>
+
+<footer>QNX SDP 8.0 &middot; devc-vcan resource manager &middot; message passing &middot; pulses &middot; SCHED_FIFO</footer>
+<script src="app.js"></script>
+</body>
+</html>

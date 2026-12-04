@@ -19,7 +19,10 @@ start() {
     zgw_ssh "mkdir -p /tmp/zgw; rm -f /tmp/zgw/*.log; slay -f zgw-watchdog 2>/dev/null; sleep 0.3
         slay -f $SERVICES 2>/dev/null; sleep 0.3
         if [ -x $BIN/zgw-watchdog ]; then
-            cd $BIN && nohup ./zgw-watchdog -c $ZGW_TARGET_DIR/etc/services.conf -- $* \
+            # NOTE: never 'cmd1 && nohup cmd2 &' - that backgrounds a subshell which
+            # keeps the ssh session's stdout open, and ssh never returns.
+            cd $BIN
+            nohup ./zgw-watchdog -c $ZGW_TARGET_DIR/etc/services.conf -- $* \
                 >/tmp/zgw/zgw-watchdog.log 2>&1 </dev/null &
         else
             cd $BIN

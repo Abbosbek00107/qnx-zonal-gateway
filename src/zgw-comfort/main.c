@@ -141,7 +141,7 @@ static void tick(void)
         (supply > st.cabin_c && st.cabin_c >= st.target_c)) {
         hvac *= 0.1;                                  /* at set point: modulate down */
     }
-    st.cabin_c += (heat_in + hvac) * dt * 10;
+    st.cabin_c += (heat_in + hvac) * dt; /* ~0.3 C/s at full fan: fast enough to watch */
     st.compressor_w = (st.ac && st.fan) ? 400 + 2500 * airflow * (st.cabin_c > st.target_c) : 0;
 
     int speed_valid = zgw_now_ns() - st.speed_ts < SPEED_TIMEOUT_MS * ZGW_NS_PER_MS;

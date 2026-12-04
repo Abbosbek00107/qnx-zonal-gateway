@@ -140,9 +140,9 @@ static uint64_t alert_seq;
 static void add_lat(struct jbuf *j, const char *name, const struct zgw_lat_stats *l,
                     uint64_t fwd, int prio)
 {
-    jb(j, "\"%s\":{\"prio\":%d,\"fwd\":%llu,\"avg_us\":%llu,\"p99_us\":%llu,\"max_us\":%llu,"
+    jb(j, "\"%s\":{\"prio\":%d,\"fwd\":%llu,\"sum_us\":%llu,\"avg_us\":%llu,\"p99_us\":%llu,\"max_us\":%llu,"
           "\"deadline_us\":%llu,\"miss\":%llu,\"hist\":[",
-       name, prio, (unsigned long long)fwd,
+       name, prio, (unsigned long long)fwd, (unsigned long long)(l->sum_ns / 1000),
        (unsigned long long)(l->count ? l->sum_ns / l->count / 1000 : 0),
        (unsigned long long)zgw_lat_percentile_us(l, 99), (unsigned long long)(l->max_ns / 1000),
        (unsigned long long)(l->deadline_ns / 1000), (unsigned long long)l->deadline_miss);
