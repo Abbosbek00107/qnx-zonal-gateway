@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Feed CAN traffic into the QNX target's virtual buses.
+
+    zgw_replay.py sim                     # simulated vehicle, chassis bus, forever
+    zgw_replay.py sim --duration 30 -v    # 30 s, print every frame
+    zgw_replay.py log drive.log           # replay a candump -l log with original timing
+    zgw_replay.py log drive.log --map can0=0,can1=1 --speed 2 --loop
+
+The simulator drives a repeating 60 s cycle (accelerate, cruise, brake, turn,
+emergency stop) and emits every chassis message at its nominal period from
+config/routes.conf, with E2E counter + checksum on protected messages - the
+same traffic a front zone would put on the bus.
+
+Private logs: keep them in data/private/ (gitignored). Never commit OEM data.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from zgw.dbc import Database, e2e_protect  # noqa: E402
+from zgw.target import DBC_PATH, load_routes, target_ip  # noqa: E402
+from zgw.wire import BUS_CHASSIS, Frame, Sender, parse_candump_line  # noqa: E402
+
+TICK = 0.010  # 10 ms simulation step
+
+# (t_end, target_speed_kmh, brake_bar, steering_deg) - piecewise drive cycle
+CYCLE = [
+    (12, 80, 0, 0),
+    (25, 80, 0, 8),
+    (30, 30, 40, 0),
+    (40, 30, 0, 90),
+    (50, 60, 0, 0),
+    (58, 0, 120, 0),
+    (60, 0, 25, 0),
+]
+GEAR_SPEEDS = [0, 15, 30, 50, 70, 95, 300]
+
+
+class Vehicle:
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.speed = 0.0
+        self.steer = 0.0
+        self.steer_rate = 0.0
+        self.brake = 0.0
+        self.throttle = 0.0
+        self.coolant = 20.0
+        self.fuel = 68.0
+
+    def step(self, dt: float) -> None:
+        self.t += dt
+        tc = self.t % CYCLE[-1][0]
+        target, brake, steer = next((s, b, st) for end, s, b, st in CYCLE if tc < end)
+        if steer == 8:  # gentle lane-keeping weave while cruising
+            steer = 8 * math.sin(2 * math.pi * tc / 6)
+
+        if brake > 0:
+            decel = brake * 0.12  # km/h per s per bar (roughly 0.9 g at 120 bar)
+            self.speed = max(target if target else 0.0, self.speed - decel * dt)
+            self.throttle = 0.0
+        else:
+            err = target - self.speed
+            accel = max(min(err * 0.8, 9.0), -4.0)
+            self.speed = max(0.0, self.speed + accel * dt)
+            self.throttle = max(0.0, min(100.0, 15 + err * 4)) if err > 0.5 else 8.0
+        self.brake += (brake - self.brake) * min(1.0, dt * 8)
+
+        new_steer = self.steer + (steer - self.steer) * min(1.0, dt * 2.5)
+        self.steer_rate = (new_steer - self.steer) / dt
+        self.steer = new_steer
+        self.coolant = min(90.0, self.coolant + dt * 0.5)
+        self.fuel = max(5.0, self.fuel - dt * 0.002)
+
+    @property
+    def gear(self) -> int:
+        return 0 if self.speed < 0.5 else next(i for i, v in enumerate(GEAR_SPEEDS) if self.speed <= v)
+
+    @property
+    def rpm(self) -> float:
+        if self.gear == 0:
+            return 800.0
+        lo, hi = GEAR_SPEEDS[self.gear - 1], GEAR_SPEEDS[self.gear]
+        return 1200 + 3000 * (self.speed - lo) / max(1, min(hi, 120) - lo)
+
+    def signals(self) -> dict[str, dict[str, float]]:
+        v = self.speed
+        yaw = self.steer / 500.0  # inner/outer wheel speed difference in turns
+        return {
+            "ESC_Brake": {
+                "BrakePressure": self.brake,
+                "BrakePedal": 1 if self.brake > 2 else 0,
+                "AbsActive": 1 if self.brake > 90 and v > 10 else 0,
+            },
+            "EPS_Steering": {"SteeringAngle": self.steer, "SteeringRate": self.steer_rate},
+            "ESC_WheelSpeeds": {
+                "WheelSpeedFL": v * (1 - yaw), "WheelSpeedFR": v * (1 + yaw),
+                "WheelSpeedRL": v * (1 - yaw), "WheelSpeedRR": v * (1 + yaw),
+            },
+            "ECM_Vehicle": {
+                "VehicleSpeed": v, "EngineRPM": self.rpm,
+                "Throttle": self.throttle, "Gear": self.gear,
+            },
+            "ECM_Engine": {"CoolantTemp": self.coolant, "FuelLevel": self.fuel, "OutsideTemp": 31.0},
+        }
+
+
+def run_sim(sender: Sender, args: argparse.Namespace) -> None:
+    db = Database(DBC_PATH)
+    routes = {cid: r for cid, r in load_routes().items() if r["src"] == BUS_CHASSIS}
+    car = Vehicle()
+    counters = {cid: 0 for cid in routes}
+    next_due = {cid: 0.0 for cid in routes}
+    start = time.monotonic()
+    tick = 0
+    print(f"simulating vehicle -> {sender.addr[0]}:{sender.addr[1]}  "
+          f"({len(routes)} chassis messages, Ctrl-C to stop)")
+
+    while args.duration == 0 or car.t < args.duration:
+        car.step(TICK)
+        sig = car.signals()
+        batch = []
+        for cid, r in routes.items():
+            if car.t + 1e-9 < next_due[cid]:
+                continue
+            next_due[cid] += r["period_ms"] / 1000.0
+            msg = db.messages[cid]
+            data = msg.encode(sig[msg.name])
+            if r["e2e"]:
+                data = e2e_protect(cid, data, counters[cid])
+                counters[cid] = (counters[cid] + 1) & 0xF
+            batch.append(Frame(cid, data, bus=BUS_CHASSIS))
+        if batch:
+            sender.send(batch)
+            if args.verbose:
+                for f in batch:
+                    print(f"{car.t:8.3f}  {f}")
+        tick += 1
+        if not args.verbose and tick % 100 == 0:
+            print(f"\r t={car.t:6.1f}s  speed={car.speed:5.1f} km/h  brake={car.brake:5.1f} bar  "
+                  f"steer={car.steer:6.1f} deg  frames={sender.sent}", end="", flush=True)
+        # absolute schedule: no drift from processing time
+        delay = start + tick * TICK - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+    print()
+
+
+def run_log(sender: Sender, args: argparse.Namespace) -> None:
+    bus_map = {}
+    for item in filter(None, args.map.split(",")):
+        name, _, bus = item.partition("=")
+        bus_map[name] = int(bus)
+    frames = [f for line in open(args.file, encoding="utf-8", errors="replace")
+              if (f := parse_candump_line(line, bus_map))]
+    if not frames:
+        raise SystemExit(f"{args.file}: no candump frames found")
+    span = frames[-1].ts - frames[0].ts
+    print(f"replaying {len(frames)} frames ({span:.1f} s) x{args.speed} -> {sender.addr[0]}")
+    while True:
+        t0, w0 = frames[0].ts, time.monotonic()
+        batch: list[Frame] = []
+        for f in frames:
+            due = w0 + (f.ts - t0) / args.speed
+            if due - time.monotonic() > 0.002 and batch:
+                sender.send(batch)
+                batch = []
+            delay = due - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            batch.append(f)
+        if batch:
+            sender.send(batch)
+        print(f"sent {sender.sent} frames")
+        if not args.loop:
+            break
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--target", help="QNX target IP (default: auto-detect)")
+    sub = p.add_subparsers(dest="mode", required=True)
+    s = sub.add_parser("sim", help="simulated vehicle")
+    s.add_argument("--duration", type=float, default=0, help="seconds, 0 = forever")
+    s.add_argument("-v", "--verbose", action="store_true")
+    lg = sub.add_parser("log", help="replay a candump -l log file")
+    lg.add_argument("file")
+    lg.add_argument("--map", default="can0=0,vcan0=0,can1=1,vcan1=1", help="iface=bus,...")
+    lg.add_argument("--speed", type=float, default=1.0)
+    lg.add_argument("--loop", action="store_true")
+    args = p.parse_args()
+
+    sender = Sender(args.target or target_ip())
+    try:
+        (run_sim if args.mode == "sim" else run_log)(sender, args)
+    except KeyboardInterrupt:
+        print(f"\nstopped after {sender.sent} frames")
+    finally:
+        sender.close()
+
+
+if __name__ == "__main__":
+    main()

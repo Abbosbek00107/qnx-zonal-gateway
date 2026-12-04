@@ -52,9 +52,29 @@ static inline uint32_t zgw_can_id(const struct zgw_can_frame *f)
 
 /* Logical role of each bus in the zonal architecture. */
 enum zgw_bus {
-    ZGW_BUS_CHASSIS = 0, /* safety domain: brakes, steering, wheel speeds */
-    ZGW_BUS_COMFORT = 1, /* comfort / infotainment: HVAC, audio, head unit */
+    ZGW_BUS_CHASSIS = 0, /* front zone, safety domain: brakes, steering, speeds */
+    ZGW_BUS_COMFORT = 1, /* comfort / infotainment: HVAC, audio, head unit     */
+    ZGW_BUS_REAR = 2,    /* rear zone controller: brake lights, rear actuators */
 };
+#define ZGW_VCAN_DEFAULT_BUSES 3
+
+/* ---- End-to-end protection (simplified AUTOSAR E2E style) ------------------ */
+/*
+ * Protected messages carry a 4-bit alive counter in byte 6 (low nibble) and a
+ * checksum in byte 7.  A forged frame that doesn't know the scheme - or that
+ * repeats an old counter - is detected by the IDS.
+ */
+#define ZGW_E2E_COUNTER_BYTE  6
+#define ZGW_E2E_CHECKSUM_BYTE 7
+
+static inline uint8_t zgw_e2e_checksum(uint32_t id, const uint8_t data[8])
+{
+    unsigned sum = (id & 0xFFu) + ((id >> 8) & 0xFFu);
+    for (int i = 0; i < 7; i++) {
+        sum += data[i];
+    }
+    return (uint8_t)((sum & 0xFFu) ^ 0xFFu);
+}
 
 /* ---- Network feed (host -> devc-vcan over UDP) ----------------------------- */
 /*

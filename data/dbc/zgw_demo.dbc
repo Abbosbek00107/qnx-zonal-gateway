@@ -1,0 +1,79 @@
+VERSION "zgw-demo 1.0"
+
+NS_ :
+
+BS_:
+
+BU_: ESC EPS ECM HVAC AUDIO HU GW RZC
+
+CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scratch for this project (MIT licence) - not derived from any OEM database. Bus 0 = chassis, 1 = comfort, 2 = rear zone. Byte 6 low nibble = alive counter, byte 7 = E2E checksum on protected messages.";
+
+BO_ 256 ESC_Brake: 8 ESC
+ SG_ BrakePressure : 0|16@1+ (0.01,0) [0|200] "bar" GW
+ SG_ BrakePedal : 16|1@1+ (1,0) [0|1] "" GW
+ SG_ AbsActive : 17|1@1+ (1,0) [0|1] "" GW
+ SG_ Counter : 48|4@1+ (1,0) [0|15] "" GW
+ SG_ Checksum : 56|8@1+ (1,0) [0|255] "" GW
+
+BO_ 272 EPS_Steering: 8 EPS
+ SG_ SteeringAngle : 0|16@1- (0.1,0) [-780|780] "deg" GW
+ SG_ SteeringRate : 16|16@1- (1,0) [-1000|1000] "deg/s" GW
+ SG_ Counter : 48|4@1+ (1,0) [0|15] "" GW
+ SG_ Checksum : 56|8@1+ (1,0) [0|255] "" GW
+
+BO_ 288 ESC_WheelSpeeds: 8 ESC
+ SG_ WheelSpeedFL : 0|16@1+ (0.01,0) [0|300] "km/h" GW
+ SG_ WheelSpeedFR : 16|16@1+ (0.01,0) [0|300] "km/h" GW
+ SG_ WheelSpeedRL : 32|16@1+ (0.01,0) [0|300] "km/h" GW
+ SG_ WheelSpeedRR : 48|16@1+ (0.01,0) [0|300] "km/h" GW
+
+BO_ 512 ECM_Vehicle: 8 ECM
+ SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|300] "km/h" GW
+ SG_ EngineRPM : 16|16@1+ (0.25,0) [0|8000] "rpm" GW
+ SG_ Throttle : 32|8@1+ (0.4,0) [0|100] "%" GW
+ SG_ Gear : 40|4@1+ (1,0) [0|8] "" GW
+ SG_ Counter : 48|4@1+ (1,0) [0|15] "" GW
+ SG_ Checksum : 56|8@1+ (1,0) [0|255] "" GW
+
+BO_ 528 ECM_Engine: 8 ECM
+ SG_ CoolantTemp : 0|8@1+ (1,-40) [-40|215] "degC" GW
+ SG_ FuelLevel : 8|8@1+ (0.4,0) [0|100] "%" GW
+ SG_ OutsideTemp : 16|8@1+ (0.5,-40) [-40|87] "degC" GW
+
+BO_ 768 HVAC_Status: 8 HVAC
+ SG_ CabinTemp : 0|8@1+ (0.5,-10) [-10|50] "degC" HU
+ SG_ TargetTemp : 8|8@1+ (0.5,0) [16|30] "degC" HU
+ SG_ FanLevel : 16|4@1+ (1,0) [0|7] "" HU
+ SG_ AcOn : 20|1@1+ (1,0) [0|1] "" HU
+ SG_ Recirc : 21|1@1+ (1,0) [0|1] "" HU
+ SG_ AirMode : 22|2@1+ (1,0) [0|3] "" HU
+ SG_ CompressorPower : 24|8@1+ (25,0) [0|5000] "W" HU
+
+BO_ 784 HU_HvacRequest: 8 HU
+ SG_ TargetTemp : 0|8@1+ (0.5,0) [16|30] "degC" HVAC
+ SG_ FanLevel : 8|4@1+ (1,0) [0|7] "" HVAC
+ SG_ AcOn : 12|1@1+ (1,0) [0|1] "" HVAC
+ SG_ Recirc : 13|1@1+ (1,0) [0|1] "" HVAC
+ SG_ AirMode : 14|2@1+ (1,0) [0|3] "" HVAC
+
+BO_ 800 AUDIO_Status: 8 AUDIO
+ SG_ Volume : 0|6@1+ (1,0) [0|40] "" HU
+ SG_ Mute : 6|1@1+ (1,0) [0|1] "" HU
+ SG_ SpeedComp : 7|1@1+ (1,0) [0|1] "" HU
+ SG_ Source : 8|3@1+ (1,0) [0|3] "" HU
+ SG_ EffectiveVolume : 16|6@1+ (1,0) [0|63] "" HU
+ SG_ Bass : 24|8@1- (1,0) [-10|10] "dB" HU
+ SG_ Treble : 32|8@1- (1,0) [-10|10] "dB" HU
+
+BO_ 816 HU_AudioRequest: 8 HU
+ SG_ Volume : 0|6@1+ (1,0) [0|40] "" AUDIO
+ SG_ Mute : 6|1@1+ (1,0) [0|1] "" AUDIO
+ SG_ SpeedComp : 7|1@1+ (1,0) [0|1] "" AUDIO
+ SG_ Source : 8|3@1+ (1,0) [0|3] "" AUDIO
+ SG_ Bass : 16|8@1- (1,0) [-10|10] "dB" AUDIO
+ SG_ Treble : 24|8@1- (1,0) [-10|10] "dB" AUDIO
+
+VAL_ 768 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
+VAL_ 784 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
+VAL_ 800 Source 0 "FM" 1 "Bluetooth" 2 "USB" 3 "AUX" ;
+VAL_ 816 Source 0 "FM" 1 "Bluetooth" 2 "USB" 3 "AUX" ;

@@ -55,7 +55,7 @@ struct vcan_ocb;
 #include "zgw/zgw.h"
 #include "vcan.h"
 
-#define VCAN_DEFAULT_BUSES 2
+#define VCAN_DEFAULT_BUSES ZGW_VCAN_DEFAULT_BUSES
 #define VCAN_DEFAULT_RING  1024
 #define VCAN_REPLY_MAX     256 /* frames returned by one read() at most */
 
