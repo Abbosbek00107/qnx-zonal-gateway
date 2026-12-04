@@ -23,5 +23,7 @@ names=(); for f in "${files[@]}"; do names+=("$(basename "$f")"); done
 # replaces the directory entry atomically while the old process keeps its copy.
 zgw_ssh "mkdir -p $ZGW_TARGET_DIR/bin $stage"
 zgw_scp "${files[@]}" "root@$ip:$stage/"
-zgw_ssh "cd $stage && for f in ${names[*]}; do mv -f \$f $ZGW_TARGET_DIR/bin/\$f; done"
+zgw_ssh "cd $stage && for f in ${names[*]}; do mv -f \$f $ZGW_TARGET_DIR/bin/\$f; done; mkdir -p $ZGW_TARGET_DIR/etc"
+# Configuration (routing table, ...) goes to /data/zgw/etc.
+zgw_scp "$ZGW_ROOT"/config/* "root@$ip:$ZGW_TARGET_DIR/etc/"
 echo "deployed ${#files[@]} file(s) to $ip:$ZGW_TARGET_DIR/bin"
