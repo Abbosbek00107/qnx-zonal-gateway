@@ -2,70 +2,114 @@
 
 **A real-time zonal vehicle gateway with CAN intrusion detection, built on QNX 8.0.**
 
-> Status: 🚧 work in progress for the [QNX Global Hackathon](https://qnx.devpost.com) — category **Automotive & Mobility**.
+Built for the [QNX Global Hackathon](https://qnx.devpost.com) — category **Automotive & Mobility**.
 
-Modern vehicles are moving from dozens of isolated ECUs to a few *zonal* computers
-that route traffic between safety-critical domains (brakes, steering) and
-non-critical ones (infotainment, comfort). That consolidation is only safe if
+Modern vehicles are moving from dozens of isolated ECUs to a few *zonal*
+computers that route traffic between safety-critical domains (brakes, steering)
+and non-critical ones (comfort, infotainment). That consolidation is only safe if
 the gateway can **guarantee** that a misbehaving low-priority function never
-delays a brake message — and if it can spot a forged CAN frame before it reaches
-an actuator. This project demonstrates both on QNX 8.0.
+delays a brake message — and if it can spot a forged CAN frame before it does
+harm. This project builds such a gateway on QNX 8.0 and **measures** both.
+
+![Dashboard](docs/img/dashboard.png)
+
+## Highlights
+
+* **Virtual CAN driver as a QNX resource manager** — `/dev/vcan0..2` behave like
+  real CAN buses (broadcast, no self-echo) through plain `open/read/write`;
+  readers block in the kernel until a frame arrives (deferred `MsgReply`).
+* **Priority-separated routing** — the safety path (FIFO 60) forwards brake and
+  steering frames to the rear zone; comfort traffic takes a lower-priority path.
+  Under a runaway workload on every core, the safety path kept **0 deadline
+  misses**; the same gateway without priorities missed **835** and lost 55 % of
+  the frames ([results](docs/results.md)).
+* **CAN intrusion detection with response** — E2E checksum / alive-counter
+  checks, rate, flood, timeout, unknown-id and firewall rules; attacked
+  comfort-bound messages are quarantined in the gateway via QNX message passing,
+  safety messages are never silently dropped.
+* **Self-healing** — a watchdog starts every service, receives heartbeat pulses
+  and restarts crashed (≈ 0.25 s) or hung (≈ 0.8 s) services automatically.
+* **Comfort domain** — simulated HVAC and audio ECUs on the comfort bus, driven
+  from the dashboard acting as the head unit (temperature, fan, A/C, air mode,
+  volume, source, EQ, speed-compensated volume).
 
 ## Architecture
 
 ```
- Host (Linux/WSL)                         QNX 8.0 target (QEMU or Raspberry Pi 5)
- ────────────────                         ───────────────────────────────────────
- CAN log replay  ──UDP──►  /dev/vcan0   virtual CAN driver (resource manager)
- attack injector                │
-                                ▼   QNX message passing
-                          zgw-gateway   DBC-based routing, priority per domain
-                           ├─► safety domain       (SCHED_FIFO, high priority)
-                           └─► comfort / infotainment (low priority)
-                          zgw-ids       timing / spoofing / flood detection
-                          zgw-watchdog  pulse heartbeats, restarts failed services
-                                │
-                                ▼
-                          dashboard     live signals, latency, IDS alerts
+ Host (Linux/WSL2)                        QNX 8.0 target (QEMU x86_64, 2 CPUs)
+ ─────────────────                        ──────────────────────────────────────────────────
+ vehicle simulator / log replay ─┐
+ attack injector                 ├─UDP─►  devc-vcan   /dev/vcan0 chassis · vcan1 comfort · vcan2 rear
+ dashboard = head unit (HVAC,    ┘                │
+ audio requests)                                  ▼  read() / write()
+       ▲                                  zgw-gateway   safety path FIFO 60 ──► vcan2 (rear zone)
+       │                                                comfort path FIFO 25 ─► vcan1
+       │                                                firewall on the comfort bus
+       │                                        ▲ MsgSend: quarantine id
+       │                                  zgw-ids       E2E · rate · flood · timeout · firewall
+       │                                  zgw-comfort   HVAC + audio ECUs on vcan1
+       └──────────UDP JSON────────────────zgw-telemetry
+                                          zgw-watchdog  posix_spawn + heartbeat pulses → restart
 ```
 
-See [docs/architecture.md](docs/architecture.md) for details.
+Details: [docs/architecture.md](docs/architecture.md) · QNX APIs and where they are
+used: [docs/qnx-evidence.md](docs/qnx-evidence.md) · measurements:
+[docs/results.md](docs/results.md).
 
 ## Components
 
-| Component | Path | Status |
+| Component | Path | What it does |
 |---|---|---|
-| `zgw-info` — target inspection and timer-jitter baseline | `src/zgw-info/` | ✅ |
-| `devc-vcan` — virtual CAN resource manager (multi-bus, blocking reads, UDP feed) | `src/devc-vcan/` | ✅ |
-| `zgw-candump` / `zgw-cansend` — bus tools for QNX | `src/zgw-candump/`, `src/zgw-cansend/` | ✅ |
-| `zgw-gateway` — real-time routing core | `src/zgw-gateway/` | planned |
-| `zgw-ids` — CAN intrusion detection | `src/zgw-ids/` | planned |
-| `zgw-watchdog` — heartbeat supervision and recovery | `src/zgw-watchdog/` | planned |
-| Host replay / attack tools | `host/` | planned |
-| Dashboard | `host/dashboard/` | planned |
+| `devc-vcan` | [`src/devc-vcan/`](src/devc-vcan/) | Virtual CAN resource manager: multi-bus rings, blocking reads, unblock, `devctl` stats, UDP ingress thread |
+| `zgw-gateway` | [`src/zgw-gateway/`](src/zgw-gateway/) | Routing core: priority-separated safety/comfort paths, firewall, quarantine, control API |
+| `zgw-ids` | [`src/zgw-ids/`](src/zgw-ids/) | Intrusion detection and response policy |
+| `zgw-watchdog` | [`src/zgw-watchdog/`](src/zgw-watchdog/) | Service launcher and supervisor (crash + hang recovery) |
+| `zgw-comfort` | [`src/zgw-comfort/`](src/zgw-comfort/) | HVAC + audio ECU simulation (timer-pulse driven) |
+| `zgw-telemetry` | [`src/zgw-telemetry/`](src/zgw-telemetry/) | Low-priority state publisher for the dashboard |
+| `zgw-ctl` | [`src/zgw-ctl/`](src/zgw-ctl/) | CLI: `stats`, `alerts`, `services`, `quarantine`, … |
+| `zgw-candump` / `zgw-cansend` | [`src/zgw-candump/`](src/zgw-candump/), [`src/zgw-cansend/`](src/zgw-cansend/) | Bus tools for the QNX shell |
+| `zgw-load` / `zgw-info` | [`src/zgw-load/`](src/zgw-load/), [`src/zgw-info/`](src/zgw-info/) | Overload generator; target info + timer-jitter baseline |
+| Host tools | [`host/`](host/) | Dashboard, vehicle simulator / log replay, attack injector (Python stdlib) |
+| Vehicle network | [`data/dbc/zgw_demo.dbc`](data/dbc/zgw_demo.dbc), [`config/`](config/) | Open demo DBC, routing table, service table |
 
 ## Build and run
 
 | | |
 |---|---|
 | **QNX version** | QNX SDP 8.0 (QNX Everywhere, non-commercial licence) |
-| **Target** | QEMU x86_64 image built with `mkqnximage` (Raspberry Pi 5 via `ARCH=aarch64le`) |
+| **Target** | QEMU x86_64 image built with `mkqnximage` (ARM64 builds: `make ARCH=aarch64le`) |
 | **Toolchain** | `qcc` (GCC 12.2.0), variant `gcc_ntox86_64` |
-| **Host** | Ubuntu 24.04 (native or WSL2) |
+| **Host** | Ubuntu 24.04 (native or WSL2), Python 3.10+ |
 
 ```bash
-source ~/qnx800/qnxsdp-env.sh      # QNX SDP 8.0 environment
-scripts/vm.sh rebuild               # first time: create + boot the QNX QEMU image
-make                                # cross-compile everything for QNX
-scripts/run.sh zgw-info -n 2000 -p 50   # deploy and run on the target
+source ~/qnx800/qnxsdp-env.sh          # QNX SDP 8.0 environment
+scripts/vm.sh rebuild                   # first time: create + boot the QNX QEMU image
+make                                    # cross-compile all components for QNX
+scripts/deploy.sh                       # copy binaries + config to /data/zgw on the target
+scripts/stack.sh start                  # watchdog starts and supervises every service
+python3 host/dashboard/server.py        # dashboard + vehicle simulator -> http://localhost:8080
 ```
 
-Full environment setup: [docs/dev-environment.md](docs/dev-environment.md).
+Try it from the QNX shell (`scripts/vm.sh ssh`):
 
-## How this project uses QNX
+```sh
+cd /data/zgw/bin
+./zgw-ctl stats            # latency per domain, drops, quarantines
+./zgw-ctl alerts           # IDS alerts
+./zgw-ctl services         # watchdog view
+./zgw-candump 2            # rear-zone bus: brake/steering frames forwarded by the gateway
+slay -s SIGSTOP zgw-gateway   # hang the gateway - the watchdog restarts it
+```
 
-Every QNX-specific API and where it is used is listed in
-[docs/qnx-evidence.md](docs/qnx-evidence.md).
+Reproduce the measurements: `scripts/bench.sh` (latency, prioritised vs naive) and
+the attack scenarios in [docs/results.md](docs/results.md). Full environment setup:
+[docs/dev-environment.md](docs/dev-environment.md).
+
+## Data and licensing
+
+The demo vehicle network (DBC, simulator) was designed from scratch for this
+project. No OEM databases, firmware or proprietary logs are included; real
+recordings stay in `data/private/` (git-ignored) — see [data/README.md](data/README.md).
 
 ## License
 

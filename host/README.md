@@ -1,10 +1,22 @@
 # Host tools
 
-Python tools that run on the development host (Linux / WSL) and talk to the QNX
-target over the network.
+Python 3.10+ tools that run on the development host (Linux / WSL2) and talk to
+the QNX target over the libvirt network. **Standard library only** — no `pip install`.
 
-| Tool | Purpose | Status |
-|---|---|---|
-| `replay/` | Replay recorded CAN traces into the target's virtual CAN bus | planned |
-| `attack/` | Inject spoofed, replayed and flooding frames for IDS testing | planned |
-| `dashboard/` | Live view of decoded signals, gateway latency and IDS alerts | planned |
+| Tool | Purpose |
+|---|---|
+| [`dashboard/server.py`](dashboard/server.py) | Live dashboard on <http://localhost:8080>: vehicle signals, gateway latency, IDS alerts, services; HVAC + audio controls (acts as the head unit); demo scenario buttons. Starts the simulator by default. |
+| [`replay/zgw_replay.py`](replay/zgw_replay.py) | `sim`: drive-cycle vehicle simulator for the chassis bus (E2E-protected). `log FILE`: replay a `candump -l` log with original timing. |
+| [`attack/zgw_attack.py`](attack/zgw_attack.py) | Attack scenarios for the IDS: `spoof-speed [--smart]`, `replay`, `flood`, `unknown`, `hu-brake`. |
+| [`zgw/`](zgw/) | Shared library: DBC codec (Intel + Motorola), E2E, UDP wire format, target discovery. |
+| [`tests/`](tests/) | `python3 host/tests/test_dbc.py` (or `pytest host/tests`). |
+
+The target IP is detected from the libvirt DHCP leases; override with
+`QNX_IP=… ` or `--target`.
+
+## Your own CAN logs
+
+`zgw_replay.py log` accepts `candump -l` files. Keep real recordings in
+`data/private/` (git-ignored) and never commit OEM databases or firmware —
+see [`data/README.md`](../data/README.md). Map interfaces to buses with
+`--map can0=0,can1=1`.

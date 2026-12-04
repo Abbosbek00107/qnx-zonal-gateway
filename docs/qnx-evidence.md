@@ -18,7 +18,26 @@ reviewers can verify the QNX connection quickly.
 | Unblock handling | `io_funcs.unblock`, `_PULSE_CODE_UNBLOCK` | `src/devc-vcan/main.c` → `vcan_io_unblock()` | Ctrl-C / timeouts release a blocked reader with `EINTR` |
 | Device control | `io_funcs.devctl`, `__DIOF`, `iofunc_devctl_default()`, `MsgReplyv()` | `src/devc-vcan/main.c` → `vcan_io_devctl()` | Bus statistics (`zgw-candump -s`) |
 | Thread priorities | `pthread_attr_setschedpolicy(SCHED_FIFO)` | `src/devc-vcan/udp_feed.c` → `vcan_udp_start()` | Network ingress (the "RX interrupt") runs at its own priority |
+| Named services | `name_attach()`, `name_open()`, `name_close()` | `src/zgw-gateway/main.c` → `main()`, `src/zgw-ids/main.c`, `src/zgw-watchdog/main.c`, `src/common/ipc.c` → `zgw_request()` | Services find each other via `/dev/name/local/zgw-*` |
+| Synchronous message passing | `MsgSend()`, `MsgReceive()`, `MsgReply()`, `MsgError()` | `src/zgw-gateway/main.c` → `serve()`, `src/zgw-ids/main.c` → `raise_alert()`, `src/zgw-ctl/main.c` | Statistics, quarantine requests, alerts, service status |
+| Priority inheritance (message-driven) | server thread runs at client priority | `src/zgw-ids/main.c` → `raise_alert()` → gateway `serve()` | A FIFO 50 IDS quarantine request is served at 50, a FIFO 22 telemetry poll at 22 |
+| Connect / disconnect handling | `_IO_CONNECT`, `_PULSE_CODE_DISCONNECT`, `ConnectDetach()` | `serve()` in gateway, IDS, watchdog | Correct life cycle of `name_open()` clients |
+| Pulses | `MsgSendPulse()`, `MsgReceivePulse()`, `struct _pulse` | `src/common/ipc.c` → `zgw_heartbeat_beat()`, `src/zgw-watchdog/main.c` | Non-blocking heartbeats; a service can never block on the watchdog |
+| Timers delivering pulses | `timer_create()` + `SIGEV_PULSE_INIT`, `ConnectAttach(_NTO_SIDE_CHANNEL)` | `src/common/ipc.c` → `zgw_start_tick_timer()` | 100 ms periodic tasks in gateway, IDS, comfort ECUs, telemetry, watchdog |
+| SCHED_FIFO priority design | `pthread_setschedparam()` | `src/common/util.c` → `zgw_set_fifo_priority()`; ladder in `docs/architecture.md` | Safety path 60 > IDS 50 > comfort 25 > applications 20 |
+| Priority-inheriting mutexes | `pthread_mutex_t` (QNX default protocol) | `src/zgw-gateway/main.c` (`stats_lock`, `q_lock`, `cq_lock`) | No unbounded priority inversion between FIFO 60 and FIFO 25 threads |
+| Process supervision | `posix_spawn()` with `POSIX_SPAWN_SETSCHEDULER`, `waitpid()` | `src/zgw-watchdog/main.c` → `spawn_service()`, `waiter_thread()` | Crash and hang recovery |
+| Thread names | `pthread_setname_np()` | `src/common/util.c` → `zgw_name_thread()` | `pidin` shows `rx-chassis 60f`, `fwd-comfort 25f`, … |
+| CPU affinity | `ThreadCtl(_NTO_TCTL_RUNMASK)` | `src/zgw-load/main.c` → `burn()` | Overload exactly one busy thread per core |
+| Sockets | `socket()`, `recv()`, `sendto()` (`-lsocket`) | `src/devc-vcan/udp_feed.c`, `src/zgw-telemetry/main.c` | Host replay in, dashboard telemetry out |
 | QEMU system image | `mkqnximage --type=qemu` | `scripts/vm.sh` | Reproducible QNX 8.0 target |
 | Remote debugging | `pdebug`, `ntox86_64-gdb`, `target qnx` | `scripts/debug-server.sh`, `.vscode/launch.json` | Source-level debugging on the target |
 
-*Rows are added as each component lands (resource manager, message passing, pulses, …).*
+## See it on the target
+
+```sh
+pidin -p zgw-gateway -f aenhp     # thread names and priorities: rx-chassis 60f, fwd-comfort 25f
+pidin -p zgw-candump              # reader threads REPLY-blocked on devc-vcan
+ls /dev/name/local                # zgw-gateway  zgw-ids  zgw-watchdog
+zgw-ctl stats | alerts | services # message-passing clients
+```
