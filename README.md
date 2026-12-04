@@ -36,7 +36,8 @@ See [docs/architecture.md](docs/architecture.md) for details.
 | Component | Path | Status |
 |---|---|---|
 | `zgw-info` — target inspection and timer-jitter baseline | `src/zgw-info/` | ✅ |
-| `devc-vcan` — virtual CAN resource manager | `src/devc-vcan/` | 🚧 step 1/3 |
+| `devc-vcan` — virtual CAN resource manager (multi-bus, blocking reads, UDP feed) | `src/devc-vcan/` | ✅ |
+| `zgw-candump` / `zgw-cansend` — bus tools for QNX | `src/zgw-candump/`, `src/zgw-cansend/` | ✅ |
 | `zgw-gateway` — real-time routing core | `src/zgw-gateway/` | planned |
 | `zgw-ids` — CAN intrusion detection | `src/zgw-ids/` | planned |
 | `zgw-watchdog` — heartbeat supervision and recovery | `src/zgw-watchdog/` | planned |

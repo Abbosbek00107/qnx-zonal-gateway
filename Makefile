@@ -49,7 +49,14 @@ LDLIBS  :=
 # --- Components --------------------------------------------------------------
 # Every directory listed here is src/<name>/*.c -> $(OUT)/bin/<name>.
 # Per-app extra libraries can be given as <name>_LDLIBS := -lfoo
-APPS := zgw-info devc-vcan
+APPS := zgw-info devc-vcan zgw-candump zgw-cansend
+
+# Network sockets live in libsocket on QNX.
+devc-vcan_LDLIBS := -lsocket
+
+# Code in src/common/*.c is linked into every app.
+COMMON_SRCS := $(wildcard src/common/*.c)
+COMMON_OBJS := $(patsubst src/%.c,$(OUT)/obj/%.o,$(COMMON_SRCS))
 
 # --- Rules -------------------------------------------------------------------
 # `make` with no target builds the first rule it sees; the template below defines
@@ -59,13 +66,14 @@ APPS := zgw-info devc-vcan
 define APP_template
 $(1)_SRCS := $$(wildcard src/$(1)/*.c)
 $(1)_OBJS := $$(patsubst src/%.c,$(OUT)/obj/%.o,$$($(1)_SRCS))
-$(OUT)/bin/$(1): $$($(1)_OBJS)
+$(OUT)/bin/$(1): $$($(1)_OBJS) $$(COMMON_OBJS)
 	@mkdir -p $$(@D)
 	@echo "  LD    $$@"
 	@$$(CC) $$(LDFLAGS) -o $$@ $$^ $$(LDLIBS) $$($(1)_LDLIBS)
 ALL_BINS += $(OUT)/bin/$(1)
 ALL_OBJS += $$($(1)_OBJS)
 endef
+ALL_OBJS += $(COMMON_OBJS)
 $(foreach app,$(APPS),$(eval $(call APP_template,$(app))))
 
 .PHONY: all clean print-%
