@@ -25,7 +25,9 @@ start() {
             nohup ./devc-vcan -p 62 >/tmp/zgw/devc-vcan.log 2>&1 </dev/null &
             sleep 0.3
             nohup ./zgw-gateway $* >/tmp/zgw/zgw-gateway.log 2>&1 </dev/null &
-            [ -x ./zgw-ids ] && nohup ./zgw-ids >/tmp/zgw/zgw-ids.log 2>&1 </dev/null &
+            if [ -x ./zgw-ids ]; then
+                nohup ./zgw-ids >/tmp/zgw/zgw-ids.log 2>&1 </dev/null &
+            fi
         fi
         sleep 1"
     status
