@@ -315,7 +315,8 @@ class MainActivity : Activity(), BridgeClient.Listener {
         qnxText.text = buildString {
             if (gw != null) append("QNX safety path  avg %.0f µs · max %.0f µs · %d missed\n"
                 .format(gw.safetyAvgUs, gw.safetyMaxUs, gw.miss))
-            s.idsAlerts?.let { append("IDS alerts $it  (from this HMI: ${s.idsHmi ?: 0})") }
+            // alerts = distinct alerts after de-duplication; hmi = every reported violation
+            s.idsAlerts?.let { append("IDS: $it alerts · ${s.idsHmi ?: 0} HMI violations reported") }
             if (b.lastDeny.isNotEmpty()) append("\nlast denial: ${b.lastDeny}")
         }
     }
