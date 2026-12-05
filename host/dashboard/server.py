@@ -40,7 +40,8 @@ from zgw.wire import BUS_COMFORT, Frame, Sender  # noqa: E402
 STATIC = Path(__file__).resolve().parent / "static"
 TELEMETRY_PORT = 29537
 HISTORY = 600  # samples (60 s at 10 Hz)
-ATTACKS = {"spoof-speed", "spoof-speed-smart", "replay", "flood", "unknown", "hu-brake"}
+ATTACKS = {"spoof-speed", "spoof-speed-smart", "replay", "flood", "unknown", "hu-brake",
+           "hmi-raw-brake", "hmi-flood"}
 
 
 class State:
@@ -123,7 +124,7 @@ class State:
             self.events.appendleft({"t": time.time(), "text": text})
 
 
-def telemetry_listener(state: State) -> None:
+def telemetry_listener(state: State, hu: "HeadUnit") -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("0.0.0.0", TELEMETRY_PORT))
@@ -131,19 +132,36 @@ def telemetry_listener(state: State) -> None:
         data, _ = sock.recvfrom(65535)
         try:
             state.update(json.loads(data))
+            hu.sync(state.signals)
         except (ValueError, KeyError, TypeError) as exc:
             print(f"bad telemetry datagram: {exc}", file=sys.stderr)
 
 
 class HeadUnit:
-    """Comfort-bus node: turns UI settings into HU_* request frames."""
+    """Comfort-bus node: turns UI settings into HU_* request frames.
+
+    There can be a second head unit (the Android app via zgw-hmi-bridge), so the
+    settings shown here follow the last HU_* request seen on the bus.
+    """
+
+    SYNC_HOLDOFF_S = 0.6  # ignore the bus briefly after a local change
 
     def __init__(self, db: Database, sender: Sender) -> None:
         self.db, self.sender = db, sender
         self.hvac = {"TargetTemp": 22.0, "FanLevel": 3, "AcOn": 1, "Recirc": 0, "AirMode": 0}
         self.audio = {"Volume": 12, "Mute": 0, "SpeedComp": 1, "Source": 1, "Bass": 0, "Treble": 0}
+        self.local_change = 0.0
+
+    def sync(self, signals: dict[str, dict[str, float]]) -> None:
+        if time.time() - self.local_change < self.SYNC_HOLDOFF_S:
+            return
+        for name, target in (("HU_HvacRequest", self.hvac), ("HU_AudioRequest", self.audio)):
+            for k, v in signals.get(name, {}).items():
+                if k in target:
+                    target[k] = v
 
     def set(self, kind: str, values: dict) -> dict:
+        self.local_change = time.time()
         target, msg_name, cid = (
             (self.hvac, "HU_HvacRequest", 0x310) if kind == "hvac" else (self.audio, "HU_AudioRequest", 0x330)
         )
@@ -189,6 +207,11 @@ class Actions:
             self.state.event("vehicle simulator stopped (expect TIMEOUT alerts)")
 
     def attack(self, name: str) -> None:
+        if name.startswith("hmi-"):  # compromised Android head unit, via zgw-hmi-bridge
+            self._bg([sys.executable, str(HOST_DIR / "hmi" / "zgw_hmi_client.py"), "--target", self.ip,
+                      "attack", name[4:]])
+            self.state.event(f"compromised Android HMI: '{name[4:]}' through zgw-hmi-bridge")
+            return
         args = [sys.executable, str(HOST_DIR / "attack" / "zgw_attack.py"), "--target", self.ip]
         args += ["spoof-speed", "--smart"] if name == "spoof-speed-smart" else [name]
         self._bg(args + ["--duration", "5"])
@@ -299,7 +322,7 @@ def main() -> None:
     hu = HeadUnit(db, Sender(ip))
     actions = Actions(state, ip)
 
-    threading.Thread(target=telemetry_listener, args=(state,), daemon=True).start()
+    threading.Thread(target=telemetry_listener, args=(state, hu), daemon=True).start()
     if not args.no_sim:
         actions.set_sim(True)
 
