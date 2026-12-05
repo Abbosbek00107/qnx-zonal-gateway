@@ -18,3 +18,11 @@ Thumbs.db
 *.img
 *.bin
 *.blf
+
+# Android
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+*.apk

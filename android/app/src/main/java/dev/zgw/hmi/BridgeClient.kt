@@ -1,0 +1,158 @@
+package dev.zgw.hmi
+
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+
+/**
+ * TCP client for zgw-hmi-bridge on QNX (protocol: docs/hmi-bridge.md).
+ *
+ * One reader thread owns the socket and reconnects with back-off; writes go
+ * through a single-thread executor.  All callbacks arrive on the main thread.
+ */
+class BridgeClient(private val listener: Listener) {
+
+    interface Listener {
+        fun onConnection(connected: Boolean, info: String)
+        fun onState(state: VehicleState)
+        fun onReply(line: String)
+    }
+
+    @Volatile var host = "10.0.2.2" // the emulator's alias for the development host
+    @Volatile var port = 29540
+
+    private val main = Handler(Looper.getMainLooper())
+    private val writer = Executors.newSingleThreadExecutor()
+    @Volatile private var socket: Socket? = null
+    @Volatile private var out: OutputStream? = null
+    @Volatile private var running = false
+    private var thread: Thread? = null
+
+    fun start() {
+        if (running) return
+        running = true
+        thread = Thread(::loop, "zgw-bridge").also { it.start() }
+    }
+
+    fun stop() {
+        running = false
+        closeSocket()
+        thread?.interrupt()
+    }
+
+    /** Drop the current connection; the loop reconnects to the (new) host. */
+    fun reconnect() = closeSocket()
+
+    fun send(line: String) {
+        writer.execute {
+            try {
+                out?.apply { write((line + "\n").toByteArray()); flush() }
+                    ?: post { listener.onReply("ERR not connected") }
+            } catch (e: Exception) {
+                post { listener.onReply("ERR send failed: ${e.message}") }
+                closeSocket()
+            }
+        }
+    }
+
+    private fun loop() {
+        var backoff = 500L
+        while (running) {
+            try {
+                val s = Socket()
+                s.tcpNoDelay = true
+                s.connect(InetSocketAddress(host, port), 3000)
+                s.soTimeout = 3000 // STATE arrives every 200 ms: silence = dead link
+                socket = s
+                out = s.getOutputStream()
+                send("HELLO android-${android.os.Build.MODEL.replace(' ', '_')}")
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                backoff = 500L
+                while (running) {
+                    val line = reader.readLine() ?: break
+                    if (line.startsWith("STATE ")) {
+                        val st = VehicleState.parse(JSONObject(line.substring(6)))
+                        post { listener.onState(st) }
+                    } else if (line.startsWith("OK HELLO")) {
+                        post { listener.onConnection(true, line.removePrefix("OK HELLO ")) }
+                    } else {
+                        post { listener.onReply(line) }
+                    }
+                }
+            } catch (e: Exception) {
+                if (running) post { listener.onConnection(false, "$host:$port - ${e.message ?: "error"}") }
+            } finally {
+                closeSocket()
+            }
+            if (running) {
+                post { listener.onConnection(false, "reconnecting to $host:$port") }
+                try { Thread.sleep(backoff) } catch (_: InterruptedException) { }
+                backoff = (backoff * 2).coerceAtMost(4000L)
+            }
+        }
+    }
+
+    private fun closeSocket() {
+        out = null
+        try { socket?.close() } catch (_: Exception) { }
+        socket = null
+    }
+
+    private fun post(r: () -> Unit) { main.post(r) }
+}
+
+/** Decoded STATE line.  Null groups mean "no fresh data" - never show stale values. */
+data class VehicleState(
+    val speed: Double?,
+    val hvac: Hvac?,
+    val audio: Audio?,
+    val gw: Gateway?,
+    val idsAlerts: Long?,
+    val idsHmi: Long?,
+    val bridge: Bridge,
+) {
+    data class Hvac(val cabin: Double, val target: Double, val fan: Int, val ac: Boolean,
+                    val recirc: Boolean, val mode: Int, val compressorW: Int)
+    data class Audio(val vol: Int, val mute: Boolean, val comp: Boolean, val src: Int,
+                     val eff: Int, val bass: Int, val treble: Int)
+    data class Gateway(val safetyAvgUs: Double, val safetyMaxUs: Double, val miss: Long,
+                       val quarantined: Int, val firewallDrops: Long)
+    data class Bridge(val accepted: Long, val denied: Long, val rateLimited: Long,
+                      val clients: Int, val permissive: Boolean, val lastDeny: String)
+
+    companion object {
+        fun parse(j: JSONObject): VehicleState {
+            val h = j.optJSONObject("hvac")
+            val a = j.optJSONObject("audio")
+            val g = j.optJSONObject("gw")
+            val i = j.optJSONObject("ids")
+            val b = j.getJSONObject("bridge")
+            return VehicleState(
+                speed = if (j.isNull("speed")) null else j.getDouble("speed"),
+                hvac = h?.let {
+                    Hvac(it.getDouble("cabin"), it.getDouble("target"), it.getInt("fan"),
+                         it.getInt("ac") == 1, it.getInt("recirc") == 1, it.getInt("mode"),
+                         it.getInt("comp_w"))
+                },
+                audio = a?.let {
+                    Audio(it.getInt("vol"), it.getInt("mute") == 1, it.getInt("comp") == 1,
+                          it.getInt("src"), it.getInt("eff"), it.getInt("bass"), it.getInt("treble"))
+                },
+                gw = g?.let {
+                    Gateway(it.getDouble("safety_avg_us"), it.getDouble("safety_max_us"),
+                            it.getLong("miss"), it.getInt("quarantined"), it.getLong("firewall_drops"))
+                },
+                idsAlerts = i?.getLong("alerts"),
+                idsHmi = i?.getLong("hmi"),
+                bridge = Bridge(b.getLong("accepted"), b.getLong("denied"), b.getLong("rate_limited"),
+                                b.getInt("clients"), b.getInt("permissive") == 1, b.getString("last_deny")),
+            )
+        }
+    }
+}
