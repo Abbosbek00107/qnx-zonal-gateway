@@ -42,6 +42,7 @@ enum zgw_msg_type {
     ZGW_MSG_GW_RELEASE,
     ZGW_MSG_IDS_GET_ALERTS,
     ZGW_MSG_IDS_GET_STATS,
+    ZGW_MSG_IDS_REPORT, /* external sensor (zgw-hmi-bridge) reports a violation */
 };
 
 struct zgw_msg_hdr {
@@ -87,7 +88,9 @@ enum zgw_alert_type {
     ZGW_ALERT_FLOOD,          /* bus load / high-priority id flood (DoS)     */
     ZGW_ALERT_TIMEOUT,        /* periodic message stopped (ECU silenced)     */
     ZGW_ALERT_FIREWALL,       /* comfort node used a safety-domain id        */
+    ZGW_ALERT_HMI,            /* head unit (Android) sent a forbidden command */
 };
+#define ZGW_ALERT_LAST ZGW_ALERT_HMI
 
 enum zgw_alert_action {
     ZGW_ACTION_LOG = 0,
@@ -113,6 +116,14 @@ struct zgw_msg_get_alerts {
     uint64_t since_seq; /* return alerts with seq > since_seq */
 };
 
+struct zgw_msg_ids_report { /* IDS_REPORT: raise an alert on behalf of a sensor */
+    struct zgw_msg_hdr hdr;
+    uint32_t type; /* enum zgw_alert_type  */
+    uint32_t id;   /* CAN id concerned, or 0 */
+    uint32_t bus;
+    char text[44];
+};
+
 struct zgw_alerts_reply {
     uint32_t count;
     uint32_t reserved;
@@ -132,7 +143,7 @@ struct zgw_ids_stats {
 static inline const char *zgw_alert_name(unsigned t)
 {
     static const char *const names[] = {"?",     "UNKNOWN_ID", "RATE",    "E2E",
-                                        "FLOOD", "TIMEOUT",    "FIREWALL"};
+                                        "FLOOD", "TIMEOUT",    "FIREWALL", "HMI"};
     return t < sizeof(names) / sizeof(names[0]) ? names[t] : "?";
 }
 

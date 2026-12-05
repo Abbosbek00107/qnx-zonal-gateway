@@ -189,7 +189,7 @@ static void add_ids(struct jbuf *j)
           "\"by_type\":{",
        st.learning, (unsigned long long)st.frames_inspected,
        (unsigned long long)st.alerts_total, st.bus_load_fps[0], st.bus_load_fps[1]);
-    for (unsigned t = ZGW_ALERT_UNKNOWN_ID; t <= ZGW_ALERT_FIREWALL; t++) {
+    for (unsigned t = ZGW_ALERT_UNKNOWN_ID; t <= ZGW_ALERT_LAST; t++) {
         jb(j, "\"%s\":%llu,", zgw_alert_name(t), (unsigned long long)st.alerts_by_type[t]);
     }
     jb_trim_comma(j);

@@ -1,0 +1,674 @@
+/*
+ * zgw-hmi-bridge - the trust boundary between the head unit (Android) and the
+ * vehicle network.
+ *
+ * In production cockpits the infotainment OS (Android) runs in its own VM or
+ * SoC and reaches the vehicle only through a narrow network service owned by
+ * the safety side.  This process is that service on QNX:
+ *
+ *   Android HMI  --TCP 29540, text lines-->  zgw-hmi-bridge  --CAN-->  vcan1 (comfort)
+ *                <--STATE {json} 5 Hz-----                   <--------  vcan1
+ *
+ *  - Semantic commands only (HVAC / AUDIO with range checks).  The bridge, not
+ *    the app, builds the CAN frames - a compromised app cannot choose ids.
+ *  - RAW frames are accepted only for the two head-unit ids (0x310, 0x330);
+ *    anything else is denied and reported to zgw-ids (alert type HMI).
+ *  - Token-bucket rate limit per client; floods are denied and reported.
+ *  - Least privilege: the bridge only opens the comfort bus.  Even with -P
+ *    (permissive: allowlist off, for the defence-in-depth demo) a forged brake
+ *    frame lands on vcan1, where the gateway firewall drops it.
+ *  - Runs at FIFO 24 (below the comfort path, above runaway apps): HMI
+ *    responsiveness can never cost the safety path a microsecond.
+ *
+ * Protocol (one command per line, replies start with OK / DENY / ERR):
+ *   HELLO <name>                         -> OK HELLO zgw-hmi-bridge <ver>
+ *   HVAC [temp=16..30] [fan=0..7] [ac=0|1] [recirc=0|1] [mode=0..3]
+ *   AUDIO [vol=0..40] [mute=0|1] [comp=0|1] [src=0..7] [bass=-10..10] [treble=-10..10]
+ *   RAW <id>#<hex>                       -> only 310/330
+ *   PING                                 -> PONG
+ *   pushed: STATE {"speed":..,"hvac":{..},"audio":{..},"gw":{..},"ids":{..},"bridge":{..}}
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/neutrino.h>
+#include <sys/socket.h>
+
+#include "zgw/can.h"
+#include "zgw/ipc.h"
+#include "zgw/util.h"
+#include "zgw/zgw.h"
+
+#define DEFAULT_PORT  29540
+#define MAX_CLIENTS   4
+#define LINE_MAX_LEN  256
+#define STATE_MS      200 /* 5 Hz state push */
+#define RATE_PER_SEC  10  /* sustained commands per second per client */
+#define RATE_BURST    20
+
+/* ---- Vehicle state, mirrored from the comfort bus ------------------------- */
+static struct {
+    pthread_mutex_t lock;
+    double speed_kmh;
+    uint64_t speed_ts;
+    double cabin_c, target_c;
+    int fan, ac, recirc, mode, compressor_w;
+    int volume, mute, comp, source, effective, bass, treble;
+    uint64_t hvac_ts, audio_ts;
+    /* current head-unit request (kept in sync with any other head unit, e.g.
+     * the web dashboard, by watching 0x310/0x330 on the bus) */
+    uint8_t hvac_req[2];
+    uint8_t audio_req[4];
+} veh = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .hvac_req = {44, 3 | 1 << 4},  /* 22.0 C, fan 3, A/C on */
+    .audio_req = {12 | 1 << 7, 1}, /* volume 12, speed comp, source 1 */
+};
+
+static struct {
+    pthread_mutex_t lock;
+    uint64_t accepted, denied, rate_limited, clients_total;
+    unsigned clients;
+    char last_deny[64];
+} bstat = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+struct client {
+    int sock;
+    int used;
+    pthread_mutex_t wlock;
+    char name[32];
+    double tokens;
+    uint64_t tokens_ts;
+};
+
+static struct client clients[MAX_CLIENTS];
+static pthread_mutex_t clients_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int bus_fd;
+static int permissive;
+static int ids_coid = -1, gw_coid = -1;
+static pthread_mutex_t ids_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ---- Helpers ----------------------------------------------------------------- */
+
+static void client_send(struct client *c, const char *fmt, ...)
+{
+    char buf[1400];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return;
+    }
+    if (n > (int)sizeof(buf) - 2) {
+        n = (int)sizeof(buf) - 2;
+    }
+    buf[n++] = '\n';
+    pthread_mutex_lock(&c->wlock);
+    if (c->sock >= 0) {
+        (void)send(c->sock, buf, (size_t)n, 0);
+    }
+    pthread_mutex_unlock(&c->wlock);
+}
+
+/* Report a blocked command to the IDS (synchronous QNX message; the IDS serves
+ * it at this thread's priority). */
+static void report(uint32_t id, const char *fmt, ...)
+{
+    struct zgw_msg_ids_report r;
+    memset(&r, 0, sizeof(r));
+    r.hdr.type = ZGW_MSG_IDS_REPORT;
+    r.type = ZGW_ALERT_HMI;
+    r.id = id;
+    r.bus = ZGW_BUS_COMFORT;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(r.text, sizeof(r.text), fmt, ap);
+    va_end(ap);
+
+    pthread_mutex_lock(&bstat.lock);
+    bstat.denied++;
+    snprintf(bstat.last_deny, sizeof(bstat.last_deny), "%s", r.text);
+    pthread_mutex_unlock(&bstat.lock);
+
+    pthread_mutex_lock(&ids_lock);
+    if (zgw_request(&ids_coid, ZGW_IDS_NAME, &r, sizeof(r), NULL, 0) != 0) {
+        fprintf(stderr, "hmi-bridge: IDS report failed: %s\n", strerror(errno));
+    }
+    pthread_mutex_unlock(&ids_lock);
+    printf("DENY: %s\n", r.text);
+    fflush(stdout);
+}
+
+static int send_frame(uint32_t id, const uint8_t *data, unsigned dlc)
+{
+    struct zgw_can_frame f;
+    memset(&f, 0, sizeof(f));
+    f.id = id;
+    f.dlc = (uint8_t)dlc;
+    memcpy(f.data, data, dlc);
+    if (write(bus_fd, &f, sizeof(f)) != (ssize_t)sizeof(f)) {
+        return -1;
+    }
+    pthread_mutex_lock(&bstat.lock);
+    bstat.accepted++;
+    pthread_mutex_unlock(&bstat.lock);
+    return 0;
+}
+
+/* Parse "key=value" with an integer range.  Returns 1 if key matched. */
+static int kv_int(const char *tok, const char *key, int lo, int hi, int *out, int *err)
+{
+    size_t kl = strlen(key);
+    if (strncmp(tok, key, kl) != 0 || tok[kl] != '=') {
+        return 0;
+    }
+    char *end;
+    long v = strtol(tok + kl + 1, &end, 10);
+    if (*end != '\0' || v < lo || v > hi) {
+        *err = 1;
+    } else {
+        *out = (int)v;
+    }
+    return 1;
+}
+
+/* ---- Commands ------------------------------------------------------------------ */
+
+static void cmd_hvac(struct client *c, char *args)
+{
+    pthread_mutex_lock(&veh.lock);
+    int half = veh.hvac_req[0];
+    int fan = veh.hvac_req[1] & 0x0F, ac = veh.hvac_req[1] >> 4 & 1;
+    int recirc = veh.hvac_req[1] >> 5 & 1, mode = veh.hvac_req[1] >> 6 & 3;
+    pthread_mutex_unlock(&veh.lock);
+
+    int err = 0;
+    char *save, *tok;
+    for (tok = strtok_r(args, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (strncmp(tok, "temp=", 5) == 0) {
+            char *end;
+            double t = strtod(tok + 5, &end);
+            if (*end != '\0' || t < 16.0 || t > 30.0) {
+                err = 1;
+            } else {
+                half = (int)(t * 2 + 0.5);
+            }
+        } else if (!kv_int(tok, "fan", 0, 7, &fan, &err) && !kv_int(tok, "ac", 0, 1, &ac, &err) &&
+                   !kv_int(tok, "recirc", 0, 1, &recirc, &err) &&
+                   !kv_int(tok, "mode", 0, 3, &mode, &err)) {
+            err = 1;
+        }
+        if (err) {
+            client_send(c, "ERR HVAC bad argument '%s'", tok);
+            return;
+        }
+    }
+    uint8_t d[2] = {(uint8_t)half, (uint8_t)(fan | ac << 4 | recirc << 5 | mode << 6)};
+    pthread_mutex_lock(&veh.lock);
+    memcpy(veh.hvac_req, d, sizeof(d));
+    pthread_mutex_unlock(&veh.lock);
+    if (send_frame(0x310, d, 2) != 0) {
+        client_send(c, "ERR HVAC bus write failed");
+        return;
+    }
+    client_send(c, "OK HVAC temp=%.1f fan=%d ac=%d recirc=%d mode=%d", half / 2.0, fan, ac,
+                recirc, mode);
+}
+
+static void cmd_audio(struct client *c, char *args)
+{
+    pthread_mutex_lock(&veh.lock);
+    int vol = veh.audio_req[0] & 0x3F, mute = veh.audio_req[0] >> 6 & 1;
+    int comp = veh.audio_req[0] >> 7 & 1, src = veh.audio_req[1] & 7;
+    int bass = (int8_t)veh.audio_req[2], treble = (int8_t)veh.audio_req[3];
+    pthread_mutex_unlock(&veh.lock);
+
+    int err = 0;
+    char *save, *tok;
+    for (tok = strtok_r(args, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (!kv_int(tok, "vol", 0, 40, &vol, &err) && !kv_int(tok, "mute", 0, 1, &mute, &err) &&
+            !kv_int(tok, "comp", 0, 1, &comp, &err) && !kv_int(tok, "src", 0, 7, &src, &err) &&
+            !kv_int(tok, "bass", -10, 10, &bass, &err) &&
+            !kv_int(tok, "treble", -10, 10, &treble, &err)) {
+            err = 1;
+        }
+        if (err) {
+            client_send(c, "ERR AUDIO bad argument '%s'", tok);
+            return;
+        }
+    }
+    uint8_t d[4] = {(uint8_t)(vol | mute << 6 | comp << 7), (uint8_t)src, (uint8_t)(int8_t)bass,
+                    (uint8_t)(int8_t)treble};
+    pthread_mutex_lock(&veh.lock);
+    memcpy(veh.audio_req, d, sizeof(d));
+    pthread_mutex_unlock(&veh.lock);
+    if (send_frame(0x330, d, 4) != 0) {
+        client_send(c, "ERR AUDIO bus write failed");
+        return;
+    }
+    client_send(c, "OK AUDIO vol=%d mute=%d comp=%d src=%d bass=%d treble=%d", vol, mute, comp,
+                src, bass, treble);
+}
+
+static void cmd_raw(struct client *c, char *args)
+{
+    struct zgw_can_frame f;
+    while (*args == ' ') {
+        args++;
+    }
+    if (zgw_parse_frame(args, &f) != 0) {
+        client_send(c, "ERR RAW syntax, expected <id>#<hex>");
+        return;
+    }
+    uint32_t id = zgw_can_id(&f);
+    int allowed = (f.id & ZGW_CAN_EFF_FLAG) == 0 && (id == 0x310 || id == 0x330);
+    if (!allowed && !permissive) {
+        client_send(c, "DENY RAW 0x%03X not allowed for the head unit", id);
+        report(id, "%s: raw 0x%03X blocked", c->name, id);
+        return;
+    }
+    if (write(bus_fd, &f, sizeof(f)) != (ssize_t)sizeof(f)) {
+        client_send(c, "ERR RAW bus write failed");
+        return;
+    }
+    pthread_mutex_lock(&bstat.lock);
+    bstat.accepted++;
+    pthread_mutex_unlock(&bstat.lock);
+    client_send(c, "OK RAW 0x%03X%s", id, allowed ? "" : " (permissive mode)");
+}
+
+/* Token bucket: returns 1 if the command may run. */
+static int rate_ok(struct client *c)
+{
+    uint64_t now = zgw_now_ns();
+    c->tokens += (double)(now - c->tokens_ts) / ZGW_NS_PER_SEC * RATE_PER_SEC;
+    c->tokens_ts = now;
+    if (c->tokens > RATE_BURST) {
+        c->tokens = RATE_BURST;
+    }
+    if (c->tokens < 1.0) {
+        return 0;
+    }
+    c->tokens -= 1.0;
+    return 1;
+}
+
+static void handle_line(struct client *c, char *line)
+{
+    size_t n = strlen(line);
+    while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == ' ')) {
+        line[--n] = '\0';
+    }
+    if (n == 0) {
+        return;
+    }
+    char *args = strchr(line, ' ');
+    if (args != NULL) {
+        *args++ = '\0';
+    } else {
+        args = line + n;
+    }
+
+    if (strcmp(line, "PING") == 0) {
+        client_send(c, "PONG");
+        return;
+    }
+    if (strcmp(line, "HELLO") == 0) {
+        snprintf(c->name, sizeof(c->name), "%.31s", *args ? args : "hmi");
+        client_send(c, "OK HELLO zgw-hmi-bridge %s%s", ZGW_VERSION,
+                    permissive ? " permissive" : "");
+        printf("client '%s' identified\n", c->name);
+        fflush(stdout);
+        return;
+    }
+    if (!rate_ok(c)) {
+        pthread_mutex_lock(&bstat.lock);
+        bstat.rate_limited++;
+        pthread_mutex_unlock(&bstat.lock);
+        client_send(c, "DENY RATE more than %d commands/s", RATE_PER_SEC);
+        report(0, "%s: command flood (rate limit)", c->name);
+        return;
+    }
+    if (strcmp(line, "HVAC") == 0) {
+        cmd_hvac(c, args);
+    } else if (strcmp(line, "AUDIO") == 0) {
+        cmd_audio(c, args);
+    } else if (strcmp(line, "RAW") == 0) {
+        cmd_raw(c, args);
+    } else {
+        client_send(c, "ERR unknown command '%.32s'", line);
+    }
+}
+
+/* ---- Threads -------------------------------------------------------------------- */
+
+static void *client_thread(void *arg)
+{
+    struct client *c = arg;
+    zgw_name_thread("hmi-client");
+    char buf[LINE_MAX_LEN + 1];
+    size_t len = 0;
+
+    for (;;) {
+        ssize_t n = recv(c->sock, buf + len, LINE_MAX_LEN - len, 0);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        len += (size_t)n;
+        char *start = buf, *nl;
+        while ((nl = memchr(start, '\n', len - (size_t)(start - buf))) != NULL) {
+            *nl = '\0';
+            handle_line(c, start);
+            start = nl + 1;
+        }
+        len -= (size_t)(start - buf);
+        memmove(buf, start, len);
+        if (len == LINE_MAX_LEN) { /* over-long line: protocol violation */
+            client_send(c, "ERR line too long");
+            report(0, "%s: over-long line", c->name);
+            break;
+        }
+    }
+
+    printf("client '%s' disconnected\n", c->name);
+    fflush(stdout);
+    pthread_mutex_lock(&c->wlock);
+    close(c->sock);
+    c->sock = -1;
+    pthread_mutex_unlock(&c->wlock);
+    pthread_mutex_lock(&clients_lock);
+    c->used = 0;
+    bstat.clients--;
+    pthread_mutex_unlock(&clients_lock);
+    return NULL;
+}
+
+static void *bus_thread(void *arg)
+{
+    (void)arg;
+    zgw_name_thread("hmi-bus-rx");
+    struct zgw_can_frame frames[32];
+    for (;;) {
+        ssize_t n = read(bus_fd, frames, sizeof(frames));
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("hmi-bridge: read");
+            exit(EXIT_FAILURE);
+        }
+        uint64_t now = zgw_now_ns();
+        pthread_mutex_lock(&veh.lock);
+        for (size_t i = 0; i < (size_t)n / sizeof(frames[0]); i++) {
+            const uint8_t *d = frames[i].data;
+            switch (zgw_can_id(&frames[i])) {
+            case 0x200:
+                veh.speed_kmh = (d[0] | d[1] << 8) * 0.01;
+                veh.speed_ts = now;
+                break;
+            case 0x300:
+                veh.cabin_c = d[0] * 0.5 - 10;
+                veh.target_c = d[1] * 0.5;
+                veh.fan = d[2] & 0x0F;
+                veh.ac = d[2] >> 4 & 1;
+                veh.recirc = d[2] >> 5 & 1;
+                veh.mode = d[2] >> 6 & 3;
+                veh.compressor_w = d[3] * 25;
+                veh.hvac_ts = now;
+                break;
+            case 0x320:
+                veh.volume = d[0] & 0x3F;
+                veh.mute = d[0] >> 6 & 1;
+                veh.comp = d[0] >> 7 & 1;
+                veh.source = d[1] & 7;
+                veh.effective = d[2];
+                veh.bass = (int8_t)d[3];
+                veh.treble = (int8_t)d[4];
+                veh.audio_ts = now;
+                break;
+            case 0x310: /* another head unit changed the request */
+                memcpy(veh.hvac_req, d, sizeof(veh.hvac_req));
+                break;
+            case 0x330:
+                memcpy(veh.audio_req, d, sizeof(veh.audio_req));
+                break;
+            default:
+                break;
+            }
+        }
+        pthread_mutex_unlock(&veh.lock);
+    }
+    return NULL;
+}
+
+/* Build and push the STATE line to every client; called on the timer pulse. */
+static void push_state(void)
+{
+    char js[1200];
+    int n = 0;
+    uint64_t now = zgw_now_ns();
+#define J(...) n += snprintf(js + n, n < (int)sizeof(js) ? sizeof(js) - (size_t)n : 0, __VA_ARGS__)
+
+    pthread_mutex_lock(&veh.lock);
+    int speed_ok = now - veh.speed_ts < 500 * ZGW_NS_PER_MS;
+    int hvac_ok = now - veh.hvac_ts < 500 * ZGW_NS_PER_MS;
+    int audio_ok = now - veh.audio_ts < 500 * ZGW_NS_PER_MS;
+    J("{\"speed\":");
+    if (speed_ok) {
+        J("%.1f", veh.speed_kmh);
+    } else {
+        J("null");
+    }
+    J(",\"hvac\":");
+    if (hvac_ok) {
+        J("{\"cabin\":%.1f,\"target\":%.1f,\"fan\":%d,\"ac\":%d,\"recirc\":%d,\"mode\":%d,"
+          "\"comp_w\":%d}",
+          veh.cabin_c, veh.target_c, veh.fan, veh.ac, veh.recirc, veh.mode, veh.compressor_w);
+    } else {
+        J("null");
+    }
+    J(",\"audio\":");
+    if (audio_ok) {
+        J("{\"vol\":%d,\"mute\":%d,\"comp\":%d,\"src\":%d,\"eff\":%d,\"bass\":%d,\"treble\":%d}",
+          veh.volume, veh.mute, veh.comp, veh.source, veh.effective, veh.bass, veh.treble);
+    } else {
+        J("null");
+    }
+    pthread_mutex_unlock(&veh.lock);
+
+    /* Gateway + IDS health, via QNX message passing (served at our priority). */
+    struct zgw_msg_hdr greq = {.type = ZGW_MSG_GW_GET_STATS};
+    struct zgw_gw_stats gs;
+    if (zgw_request(&gw_coid, ZGW_GATEWAY_NAME, &greq, sizeof(greq), &gs, sizeof(gs)) == 0) {
+        const struct zgw_lat_stats *s = &gs.lat[ZGW_DOMAIN_SAFETY];
+        J(",\"gw\":{\"safety_avg_us\":%.1f,\"safety_max_us\":%.1f,\"miss\":%llu,"
+          "\"quarantined\":%u,\"firewall_drops\":%llu}",
+          s->count ? (double)s->sum_ns / (double)s->count / 1000.0 : 0.0,
+          s->count ? (double)s->max_ns / 1000.0 : 0.0, (unsigned long long)s->deadline_miss,
+          gs.quarantine_count, (unsigned long long)gs.dropped_firewall);
+    } else {
+        J(",\"gw\":null");
+    }
+    struct zgw_msg_hdr ireq = {.type = ZGW_MSG_IDS_GET_STATS};
+    struct zgw_ids_stats is;
+    pthread_mutex_lock(&ids_lock);
+    int ids_rc = zgw_request(&ids_coid, ZGW_IDS_NAME, &ireq, sizeof(ireq), &is, sizeof(is));
+    pthread_mutex_unlock(&ids_lock);
+    if (ids_rc == 0) {
+        J(",\"ids\":{\"alerts\":%llu,\"hmi\":%llu,\"learning\":%u}",
+          (unsigned long long)is.alerts_total,
+          (unsigned long long)is.alerts_by_type[ZGW_ALERT_HMI], is.learning);
+    } else {
+        J(",\"ids\":null");
+    }
+
+    pthread_mutex_lock(&bstat.lock);
+    char deny[64];
+    size_t k = 0;
+    for (const char *p = bstat.last_deny; *p && k < sizeof(deny) - 1; p++) {
+        deny[k++] = (*p == '"' || *p == '\\') ? '\'' : *p; /* keep JSON valid */
+    }
+    deny[k] = '\0';
+    J(",\"bridge\":{\"accepted\":%llu,\"denied\":%llu,\"rate_limited\":%llu,\"clients\":%u,"
+      "\"permissive\":%d,\"last_deny\":\"%s\"}}",
+      (unsigned long long)bstat.accepted, (unsigned long long)bstat.denied,
+      (unsigned long long)bstat.rate_limited, bstat.clients, permissive, deny);
+    pthread_mutex_unlock(&bstat.lock);
+#undef J
+    if (n >= (int)sizeof(js)) {
+        return; /* never send truncated JSON */
+    }
+
+    pthread_mutex_lock(&clients_lock);
+    for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+        if (clients[i].used) {
+            client_send(&clients[i], "STATE %s", js);
+        }
+    }
+    pthread_mutex_unlock(&clients_lock);
+}
+
+static void *state_thread(void *arg)
+{
+    int chid = (int)(intptr_t)arg;
+    zgw_name_thread("hmi-state");
+    struct zgw_heartbeat hb;
+    zgw_heartbeat_init(&hb);
+    struct _pulse pulse;
+    unsigned ticks = 0;
+    for (;;) {
+        if (MsgReceivePulse(chid, &pulse, sizeof(pulse), NULL) == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("hmi-bridge: MsgReceivePulse");
+            exit(EXIT_FAILURE);
+        }
+        if (pulse.code != ZGW_PULSE_TICK) {
+            continue;
+        }
+        zgw_heartbeat_beat(&hb);
+        if (++ticks % (STATE_MS / ZGW_HEARTBEAT_MS) == 0) {
+            push_state();
+        }
+    }
+    return NULL;
+}
+
+int main(int argc, char **argv)
+{
+    int prio = 24;
+    int port = DEFAULT_PORT;
+    int opt;
+    while ((opt = getopt(argc, argv, "p:l:Ph")) != -1) {
+        switch (opt) {
+        case 'p': prio = atoi(optarg); break;
+        case 'l': port = atoi(optarg); break;
+        case 'P': permissive = 1; break;
+        default:
+            fprintf(stderr,
+                    "usage: %s [-p prio] [-l port] [-P]\n"
+                    "  -P  permissive: allow any RAW id (defence-in-depth demo)\n",
+                    argv[0]);
+            return opt == 'h' ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+    }
+    signal(SIGPIPE, SIG_IGN);
+    zgw_set_fifo_priority(prio);
+
+    bus_fd = zgw_vcan_open(ZGW_BUS_COMFORT, O_RDWR);
+    if (bus_fd == -1) {
+        fprintf(stderr, "hmi-bridge: /dev/vcan1: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    int lsock = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(lsock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr = {.sin_family = AF_INET,
+                               .sin_port = htons((uint16_t)port),
+                               .sin_addr.s_addr = htonl(INADDR_ANY)};
+    if (lsock == -1 || bind(lsock, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(lsock, 4) != 0) {
+        perror("hmi-bridge: listen");
+        return EXIT_FAILURE;
+    }
+
+    int chid = ChannelCreate(0);
+    if (chid == -1 || zgw_start_tick_timer(chid, ZGW_HEARTBEAT_MS, prio) != 0) {
+        perror("hmi-bridge: timer");
+        return EXIT_FAILURE;
+    }
+    for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+        clients[i].sock = -1;
+        pthread_mutex_init(&clients[i].wlock, NULL);
+    }
+    pthread_t tid;
+    pthread_create(&tid, NULL, bus_thread, NULL);
+    pthread_create(&tid, NULL, state_thread, (void *)(intptr_t)chid);
+
+    printf("zgw-hmi-bridge %s: head-unit gateway on TCP %d (prio %d, %s)\n", ZGW_VERSION, port,
+           prio, permissive ? "PERMISSIVE" : "allowlist enforced");
+    fflush(stdout);
+
+    for (;;) {
+        int s = accept(lsock, NULL, NULL);
+        if (s < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("hmi-bridge: accept");
+            continue;
+        }
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        struct client *c = NULL;
+        pthread_mutex_lock(&clients_lock);
+        for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+            if (!clients[i].used) {
+                c = &clients[i];
+                c->used = 1;
+                c->sock = s;
+                snprintf(c->name, sizeof(c->name), "hmi%u", i);
+                c->tokens = RATE_BURST;
+                c->tokens_ts = zgw_now_ns();
+                bstat.clients++;
+                bstat.clients_total++;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&clients_lock);
+        if (c == NULL) {
+            static const char busy[] = "ERR too many clients\n";
+            (void)send(s, busy, sizeof(busy) - 1, 0);
+            close(s);
+            continue;
+        }
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tid, &attr, client_thread, c) != 0) {
+            pthread_mutex_lock(&clients_lock);
+            close(s);
+            c->sock = -1;
+            c->used = 0;
+            bstat.clients--;
+            pthread_mutex_unlock(&clients_lock);
+        }
+        pthread_attr_destroy(&attr);
+    }
+}

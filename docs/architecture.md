@@ -56,6 +56,7 @@ The message set is defined in [`data/dbc/zgw_demo.dbc`](../data/dbc/zgw_demo.dbc
 | `zgw-ids` | Intrusion detection: unknown id, E2E, rate, flood, timeout, firewall | FIFO 50 | `MsgSend` to gateway (priority inheritance), timer pulses |
 | `zgw-comfort` | Simulated HVAC + audio ECUs (they are separate hardware in a real car) | FIFO 40 | timer pulse loop (`MsgReceivePulse`) |
 | `zgw-telemetry` | Snapshot to the dashboard every 100 ms | FIFO 22 | `MsgSend` to every service, `devctl` |
+| `zgw-hmi-bridge` | Trust boundary for an Android head unit: TCP API, allowlist, rate limit, reports to IDS ([details](hmi-bridge.md)) | FIFO 24 | sockets, `MsgSend` `IDS_REPORT`, timer pulses |
 | `zgw-watchdog` | Starts services, heartbeat supervision, crash + hang recovery | FIFO 70 | `posix_spawn`, pulses, `waitpid` thread |
 | `zgw-load` | Demo workload: a runaway application busy on every core | FIFO 20 (configurable) | `ThreadCtl(_NTO_TCTL_RUNMASK)` |
 
@@ -68,6 +69,7 @@ Priority ladder (higher pre-empts lower):
 50  zgw-ids               detection keeps up under load
 40  comfort ECUs          simulated external hardware
 25  gateway comfort path  comfort forwarding: above apps, below safety
+24  zgw-hmi-bridge        Android head-unit commands: trust boundary, below comfort path
 22  zgw-telemetry         dashboard stays live during the overload demo
 20  zgw-load              runaway infotainment application (demo)
 10  everything else       shell, sshd, naive gateway (-N)

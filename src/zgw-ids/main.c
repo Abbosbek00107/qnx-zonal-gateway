@@ -12,6 +12,8 @@
  *   FLOOD       bus load far above the designed load (denial of service)
  *   TIMEOUT     a periodic message stopped (sender silenced / bus-off attack)
  *   FIREWALL    a comfort-bus node used a chassis-domain id
+ *   HMI         reported by zgw-hmi-bridge: the head unit (Android) sent a
+ *               command outside its allowlist or above its rate limit
  *
  * Response policy (-q):
  *   comfort (default)  quarantine attacked ids that are forwarded to the comfort
@@ -115,7 +117,7 @@ static struct zgw_alert *find_recent(unsigned type, uint32_t id, unsigned bus, u
 static int should_quarantine(unsigned type, uint32_t id)
 {
     if (ids.policy == POLICY_NONE || type == ZGW_ALERT_UNKNOWN_ID ||
-        type == ZGW_ALERT_TIMEOUT || type == ZGW_ALERT_FIREWALL) {
+        type == ZGW_ALERT_TIMEOUT || type == ZGW_ALERT_FIREWALL || type == ZGW_ALERT_HMI) {
         return 0;
     }
     const struct zgw_route *r = zgw_routes_find(&ids.routes, id);
@@ -355,6 +357,7 @@ static void serve(name_attach_t *att)
         uint16_t type;
         struct zgw_msg_hdr hdr;
         struct zgw_msg_get_alerts get;
+        struct zgw_msg_ids_report report;
     } msg;
     struct zgw_heartbeat hb;
     zgw_heartbeat_init(&hb);
@@ -394,6 +397,22 @@ static void serve(name_attach_t *att)
             st = ids.stats;
             pthread_mutex_unlock(&ids.lock);
             MsgReply(rcvid, EOK, &st, sizeof(st));
+            break;
+        }
+        case ZGW_MSG_IDS_REPORT: {
+            /* A sensor outside the bus tap (zgw-hmi-bridge) blocked something.
+             * The message is served at the reporter's priority. */
+            struct zgw_msg_ids_report *r = &msg.report;
+            if (r->type < ZGW_ALERT_UNKNOWN_ID || r->type > ZGW_ALERT_LAST ||
+                r->bus >= ZGW_VCAN_MAX_BUSES) {
+                MsgError(rcvid, EINVAL);
+                break;
+            }
+            r->text[sizeof(r->text) - 1] = '\0';
+            pthread_mutex_lock(&ids.lock);
+            raise_alert(r->type, r->id, r->bus, "%s", r->text);
+            pthread_mutex_unlock(&ids.lock);
+            MsgReply(rcvid, EOK, NULL, 0);
             break;
         }
         default:

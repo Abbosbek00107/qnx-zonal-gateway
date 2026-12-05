@@ -50,11 +50,12 @@ LDLIBS  :=
 # Every directory listed here is src/<name>/*.c -> $(OUT)/bin/<name>.
 # Per-app extra libraries can be given as <name>_LDLIBS := -lfoo
 APPS := zgw-info devc-vcan zgw-candump zgw-cansend zgw-gateway zgw-ids zgw-comfort \
-        zgw-telemetry zgw-watchdog zgw-load zgw-ctl
+        zgw-telemetry zgw-watchdog zgw-load zgw-ctl zgw-hmi-bridge
 
 # Network sockets live in libsocket on QNX.
 devc-vcan_LDLIBS     := -lsocket
 zgw-telemetry_LDLIBS := -lsocket
+zgw-hmi-bridge_LDLIBS := -lsocket
 
 # Code in src/common/*.c is linked into every app.
 COMMON_SRCS := $(wildcard src/common/*.c)

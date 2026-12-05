@@ -29,7 +29,8 @@ reviewers can verify the QNX connection quickly.
 | Process supervision | `posix_spawn()` with `POSIX_SPAWN_SETSCHEDULER`, `waitpid()` | `src/zgw-watchdog/main.c` → `spawn_service()`, `waiter_thread()` | Crash and hang recovery |
 | Thread names | `pthread_setname_np()` | `src/common/util.c` → `zgw_name_thread()` | `pidin` shows `rx-chassis 60f`, `fwd-comfort 25f`, … |
 | CPU affinity | `ThreadCtl(_NTO_TCTL_RUNMASK)` | `src/zgw-load/main.c` → `burn()` | Overload exactly one busy thread per core |
-| Sockets | `socket()`, `recv()`, `sendto()` (`-lsocket`) | `src/devc-vcan/udp_feed.c`, `src/zgw-telemetry/main.c` | Host replay in, dashboard telemetry out |
+| Sockets | `socket()`, `recv()`, `sendto()`, `accept()` (`-lsocket`) | `src/devc-vcan/udp_feed.c`, `src/zgw-telemetry/main.c`, `src/zgw-hmi-bridge/main.c` | Host replay in, dashboard telemetry out, Android head-unit TCP API |
+| Sensor to IDS reporting | `MsgSend()` `ZGW_MSG_IDS_REPORT` | `src/zgw-hmi-bridge/main.c` → `report()`, `src/zgw-ids/main.c` → `serve()` | The head-unit bridge raises HMI alerts in the IDS, served at the bridge priority |
 | QEMU system image | `mkqnximage --type=qemu` | `scripts/vm.sh` | Reproducible QNX 8.0 target |
 | Remote debugging | `pdebug`, `ntox86_64-gdb`, `target qnx` | `scripts/debug-server.sh`, `.vscode/launch.json` | Source-level debugging on the target |
 

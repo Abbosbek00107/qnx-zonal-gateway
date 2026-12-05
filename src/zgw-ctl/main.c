@@ -113,7 +113,7 @@ static int cmd_ids(void)
            (unsigned long long)st.alerts_total);
     printf("  bus load: chassis %u fps, comfort %u fps\n", st.bus_load_fps[0],
            st.bus_load_fps[1]);
-    for (unsigned t = ZGW_ALERT_UNKNOWN_ID; t <= ZGW_ALERT_FIREWALL; t++) {
+    for (unsigned t = ZGW_ALERT_UNKNOWN_ID; t <= ZGW_ALERT_LAST; t++) {
         printf("  %-10s %llu\n", zgw_alert_name(t), (unsigned long long)st.alerts_by_type[t]);
     }
     return EXIT_SUCCESS;

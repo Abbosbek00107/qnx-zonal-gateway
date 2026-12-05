@@ -66,6 +66,7 @@ used: [docs/qnx-evidence.md](docs/qnx-evidence.md) · measurements:
 | `zgw-watchdog` | [`src/zgw-watchdog/`](src/zgw-watchdog/) | Service launcher and supervisor (crash + hang recovery) |
 | `zgw-comfort` | [`src/zgw-comfort/`](src/zgw-comfort/) | HVAC + audio ECU simulation (timer-pulse driven) |
 | `zgw-telemetry` | [`src/zgw-telemetry/`](src/zgw-telemetry/) | Low-priority state publisher for the dashboard |
+| `zgw-hmi-bridge` | [`src/zgw-hmi-bridge/`](src/zgw-hmi-bridge/) | Trust boundary for an Android head unit: semantic TCP API, allowlist, rate limit, IDS reporting ([docs](docs/hmi-bridge.md)) |
 | `zgw-ctl` | [`src/zgw-ctl/`](src/zgw-ctl/) | CLI: `stats`, `alerts`, `services`, `quarantine`, … |
 | `zgw-candump` / `zgw-cansend` | [`src/zgw-candump/`](src/zgw-candump/), [`src/zgw-cansend/`](src/zgw-cansend/) | Bus tools for the QNX shell |
 | `zgw-load` / `zgw-info` | [`src/zgw-load/`](src/zgw-load/), [`src/zgw-info/`](src/zgw-info/) | Overload generator; target info + timer-jitter baseline |
