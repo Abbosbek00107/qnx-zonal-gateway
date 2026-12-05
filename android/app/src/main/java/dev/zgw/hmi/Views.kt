@@ -62,10 +62,12 @@ class Chip(ctx: Context, text: String, private val accent: Int = Pal.safety) : T
 
     init {
         this.text = text
-        textSize = 14f
+        textSize = 13.5f
+        isSingleLine = true
+        ellipsize = android.text.TextUtils.TruncateAt.END
         gravity = Gravity.CENTER
         minHeight = ctx.dpi(44) // comfortable touch target in a car
-        setPadding(ctx.dpi(14), ctx.dpi(8), ctx.dpi(14), ctx.dpi(8))
+        setPadding(ctx.dpi(10), ctx.dpi(8), ctx.dpi(10), ctx.dpi(8))
         isClickable = true
         restyle()
     }
@@ -93,7 +95,7 @@ class CabinDial(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = minOf(w / 2f, h / 1.25f) - context.dp(12f)
+        val r = minOf(w / 2f, h / 1.5f) - context.dp(12f)
         val cx = w / 2f
         val cy = context.dp(12f) + r
         box.set(cx - r, cy - r, cx + r, cy + r)
@@ -206,7 +208,7 @@ class BoundaryView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(wSpec), context.dpi(232))
+        setMeasuredDimension(MeasureSpec.getSize(wSpec), context.dpi(200))
     }
 
     override fun onDraw(c: Canvas) {
