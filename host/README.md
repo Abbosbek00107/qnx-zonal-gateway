@@ -9,6 +9,7 @@ the QNX target over the libvirt network. **Standard library only** — no `pip i
 | [`replay/zgw_replay.py`](replay/zgw_replay.py) | `sim`: drive-cycle vehicle simulator for the chassis bus (E2E-protected). `log FILE`: replay a `candump -l` log with original timing. |
 | [`attack/zgw_attack.py`](attack/zgw_attack.py) | Attack scenarios for the IDS: `spoof-speed [--smart]`, `replay`, `flood`, `unknown`, `hu-brake`. |
 | [`hmi/zgw_hmi_client.py`](hmi/zgw_hmi_client.py) | Reference client for `zgw-hmi-bridge` (the protocol the Android app speaks): `watch`, `send`, `attack raw-brake|flood|fuzz`, `shell`. |
+| [`hmi/bridge_forward.py`](hmi/bridge_forward.py) | Publishes the QNX bridge port (29540) on the host so the Android emulator can reach it as `10.0.2.2` — see [`android/README.md`](../android/README.md). |
 | [`zgw/`](zgw/) | Shared library: DBC codec (Intel + Motorola), E2E, UDP wire format, target discovery. |
 | [`tests/`](tests/) | `python3 host/tests/test_dbc.py` (or `pytest host/tests`). |
 

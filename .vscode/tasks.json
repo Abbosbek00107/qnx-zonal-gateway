@@ -102,6 +102,20 @@
             "problemMatcher": []
         },
         {
+            "label": "ZGW: HMI bridge forwarder (Android emulator)",
+            "type": "shell",
+            "command": "python3 host/hmi/bridge_forward.py",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "ZGW: HMI bridge watch",
+            "type": "shell",
+            "command": "python3 host/hmi/zgw_hmi_client.py watch",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
             "label": "ZGW: Benchmark (prioritised vs naive)",
             "type": "shell",
             "command": "scripts/bench.sh 10",
@@ -119,7 +133,7 @@
             "id": "app",
             "type": "pickString",
             "description": "Program to run on QNX",
-            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
+            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-hmi-bridge", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
             "default": "zgw-info"
         },
         {

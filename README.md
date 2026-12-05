@@ -32,6 +32,11 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
 * **Comfort domain** — simulated HVAC and audio ECUs on the comfort bus, driven
   from the dashboard acting as the head unit (temperature, fan, A/C, air mode,
   volume, source, EQ, speed-compensated volume).
+* **Android head unit behind a QNX trust boundary** — an Android Automotive app
+  ([`android/`](android/)) controls climate and audio only through
+  `zgw-hmi-bridge`. The bridge exposes a semantic API, an allowlist, range checks
+  and a rate limit, and reports to the IDS. A "hacked" head unit that sends a brake frame is denied
+  and raises an alert; with the allowlist off, the gateway firewall still drops it.
 
 ## Architecture
 
@@ -50,6 +55,9 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
        │                                  zgw-comfort   HVAC + audio ECUs on vcan1
        └──────────UDP JSON────────────────zgw-telemetry
                                           zgw-watchdog  posix_spawn + heartbeat pulses → restart
+ Android emulator (AAOS)
+ ZGW HMI app ───TCP 29540, text API──────► zgw-hmi-bridge allowlist · range · rate limit → vcan1
+                                                        violations → zgw-ids (HMI alert)
 ```
 
 Details: [docs/architecture.md](docs/architecture.md) · QNX APIs and where they are
@@ -70,6 +78,7 @@ used: [docs/qnx-evidence.md](docs/qnx-evidence.md) · measurements:
 | `zgw-ctl` | [`src/zgw-ctl/`](src/zgw-ctl/) | CLI: `stats`, `alerts`, `services`, `quarantine`, … |
 | `zgw-candump` / `zgw-cansend` | [`src/zgw-candump/`](src/zgw-candump/), [`src/zgw-cansend/`](src/zgw-cansend/) | Bus tools for the QNX shell |
 | `zgw-load` / `zgw-info` | [`src/zgw-load/`](src/zgw-load/), [`src/zgw-info/`](src/zgw-info/) | Overload generator; target info + timer-jitter baseline |
+| Android HMI | [`android/`](android/) | Android Automotive head-unit app (Kotlin): climate, audio, live trust-boundary view |
 | Host tools | [`host/`](host/) | Dashboard, vehicle simulator / log replay, attack injector (Python stdlib) |
 | Vehicle network | [`data/dbc/zgw_demo.dbc`](data/dbc/zgw_demo.dbc), [`config/`](config/) | Open demo DBC, routing table, service table |
 

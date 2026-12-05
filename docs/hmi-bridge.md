@@ -51,6 +51,14 @@ In `STATE`, a field is `null` when its source has been silent for more than
 500 ms. For example, `"speed": null` means the gateway quarantined the speed
 message. The HMI must show "no data" instead of an old value.
 
+## Android app
+
+[`android/`](../android/) contains the head-unit app that speaks this protocol:
+an Android Automotive app with climate and audio controls and a live
+trust-boundary view that flashes each verdict. It runs in the Android emulator
+next to the QNX VM; `host/hmi/bridge_forward.py` connects the two. Build and run
+instructions are in [android/README.md](../android/README.md).
+
 ## Try it
 
 ```bash
