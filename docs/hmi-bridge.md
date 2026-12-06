@@ -36,12 +36,16 @@ There is one command per line. Replies start with `OK`, `DENY` or `ERR`, and
 HELLO <name>                 -> OK HELLO zgw-hmi-bridge 0.1.0
 HVAC [temp=16..30] [fan=0..7] [ac=0|1] [recirc=0|1] [mode=0..3]
 AUDIO [vol=0..40] [mute=0|1] [comp=0|1] [src=0..7] [bass=-10..10] [treble=-10..10]
+DRIVE mode=eco|comfort|sport -> OK DRIVE requested <mode>  (the VCU decides, see STATE drive)
 RAW <id>#<hex>               -> only 310 / 330
 PING                         -> PONG
 
 STATE {"speed":30.9,
        "hvac":{"cabin":24.5,"target":21.0,"fan":4,"ac":1,"recirc":0,"mode":0,"comp_w":1500},
        "audio":{"vol":14,"mute":0,"comp":1,"src":1,"eff":15,"bass":0,"treble":0},
+       "drive":{"mode":2,"result":1,"count":3},
+       "vehicle":{"gear":"D","ready":1,"soc":69.0,"range_ev":114,"range_fuel":366},
+       "tpms":[2.32,2.32,2.42,2.42],
        "gw":{"safety_avg_us":56.1,"safety_max_us":854.0,"miss":0,"quarantined":0,"firewall_drops":0},
        "ids":{"alerts":76,"hmi":5,"learning":0},
        "bridge":{"accepted":27,"denied":49,"rate_limited":40,"clients":1,"permissive":0,"last_deny":"…"}}
@@ -50,6 +54,26 @@ STATE {"speed":30.9,
 In `STATE`, a field is `null` when its source has been silent for more than
 500 ms. For example, `"speed": null` means the gateway quarantined the speed
 message. The HMI must show "no data" instead of an old value.
+
+## Drive mode: a request that crosses domains
+
+Drive mode is a powertrain function, so the head unit may only *ask* for it.
+The request passes through three checks:
+
+```
+Android  DRIVE mode=sport
+  -> zgw-hmi-bridge   semantic command, range check, rate limit      -> HU_DriveModeRequest 0x340 on vcan1
+  -> zgw-gateway      request route (routes.conf: 0x340 src 1 dst 0): exact value 0..2,
+                      4 requests/s, everything else dropped as a firewall drop
+  -> VCU (zgw-comfort, chassis bus)  refuses when not READY, during ABS braking,
+                      or Sport below 15 % battery                    -> VCU_DriveMode 0x234 (100 ms)
+  <- 0x234 is forwarded back to vcan1 (STATE "drive") and read by zgw-cluster (shown on the cluster)
+```
+
+`drive.result` in `STATE` is 1 accepted, 2 not READY, 3 battery low, 4 braking.
+`drive.count` increments with every request the VCU handles. The app uses it to
+match a request with its answer, and to show where a request was stopped:
+bridge, gateway or VCU.
 
 ## Android app
 

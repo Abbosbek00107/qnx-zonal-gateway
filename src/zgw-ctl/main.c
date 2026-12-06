@@ -62,6 +62,8 @@ static int cmd_stats(void)
            (unsigned long long)st.dropped_unknown, (unsigned long long)st.dropped_quarantine,
            (unsigned long long)st.dropped_firewall, st.last_firewall_id & ZGW_CAN_EFF_MASK,
            (unsigned long long)st.queue_overflow, st.queue_depth, st.queue_max);
+    printf("  request routes (comfort -> chassis): forwarded %llu  rejected %llu\n",
+           (unsigned long long)st.req_forwarded, (unsigned long long)st.req_rejected);
     printf("  quarantined:");
     for (unsigned i = 0; i < st.quarantine_count; i++) {
         printf(" 0x%X", st.quarantine_id[i] & ZGW_CAN_EFF_MASK);

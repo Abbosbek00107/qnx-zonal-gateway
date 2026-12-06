@@ -77,6 +77,8 @@ struct zgw_gw_stats {
     uint32_t last_firewall_id;
     uint32_t quarantine_count;
     uint32_t quarantine_id[ZGW_QUARANTINE_MAX];
+    uint64_t req_forwarded; /* comfort -> chassis request routes passed  */
+    uint64_t req_rejected;  /* ... refused: bad value or over rate limit */
 };
 
 /* ---- IDS ------------------------------------------------------------------- */

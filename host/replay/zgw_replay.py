@@ -138,7 +138,7 @@ class Vehicle:
             },
             "ECM_Engine": {"CoolantTemp": self.coolant, "FuelLevel": self.fuel, "OutsideTemp": 31.0},
             "VCU_Powertrain": {
-                "GearLever": self.gear_lever, "Ready": self.ready, "DriveMode": 1,
+                "GearLever": self.gear_lever, "Ready": self.ready,
                 "BatterySOC": self.soc, "RangeEV": self.soc * 1.65, "RangeFuel": self.fuel * 5.4,
                 "MotorPower": self.power,
             },
@@ -153,6 +153,9 @@ def run_sim(sender: Sender, args: argparse.Namespace) -> None:
     db = Database(DBC_PATH)
     routes = {cid: r for cid, r in load_routes().items() if r["src"] == BUS_CHASSIS}
     car = Vehicle(leak=args.leak)
+    # only the messages this simulated front zone owns (e.g. VCU_DriveMode comes from QNX)
+    owned = set(car.signals())
+    routes = {cid: r for cid, r in routes.items() if db.messages[cid].name in owned}
     counters = {cid: 0 for cid in routes}
     next_due = {cid: 0.0 for cid in routes}
     start = time.monotonic()

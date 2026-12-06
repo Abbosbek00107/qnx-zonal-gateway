@@ -43,11 +43,15 @@ BO_ 528 ECM_Engine: 8 ECM
 BO_ 560 VCU_Powertrain: 8 VCU
  SG_ GearLever : 0|3@1+ (1,0) [0|3] "" IC
  SG_ Ready : 3|1@1+ (1,0) [0|1] "" IC
- SG_ DriveMode : 4|2@1+ (1,0) [0|2] "" IC
  SG_ BatterySOC : 8|8@1+ (0.5,0) [0|100] "%" IC
  SG_ RangeEV : 16|10@1+ (1,0) [0|1000] "km" IC
  SG_ RangeFuel : 26|10@1+ (1,0) [0|1000] "km" IC
  SG_ MotorPower : 40|8@1- (1,0) [-100|127] "kW" IC
+
+BO_ 564 VCU_DriveMode: 8 VCU
+ SG_ ActiveMode : 0|2@1+ (1,0) [0|2] "" IC,HU
+ SG_ RequestResult : 4|4@1+ (1,0) [0|4] "" HU
+ SG_ RequestCount : 8|8@1+ (1,0) [0|255] "" HU
 
 BO_ 576 TPMS_Status: 8 TPMS
  SG_ PressureFL : 0|8@1+ (0.02,0) [0|5.1] "bar" IC
@@ -84,6 +88,9 @@ BO_ 800 AUDIO_Status: 8 AUDIO
  SG_ Bass : 24|8@1- (1,0) [-10|10] "dB" HU
  SG_ Treble : 32|8@1- (1,0) [-10|10] "dB" HU
 
+BO_ 832 HU_DriveModeRequest: 1 HU
+ SG_ RequestedMode : 0|2@1+ (1,0) [0|2] "" VCU
+
 BO_ 816 HU_AudioRequest: 8 HU
  SG_ Volume : 0|6@1+ (1,0) [0|40] "" AUDIO
  SG_ Mute : 6|1@1+ (1,0) [0|1] "" AUDIO
@@ -93,7 +100,9 @@ BO_ 816 HU_AudioRequest: 8 HU
  SG_ Treble : 24|8@1- (1,0) [-10|10] "dB" AUDIO
 
 VAL_ 560 GearLever 0 "P" 1 "R" 2 "N" 3 "D" ;
-VAL_ 560 DriveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
+VAL_ 564 ActiveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
+VAL_ 564 RequestResult 0 "None" 1 "Accepted" 2 "NotReady" 3 "BatteryLow" 4 "Braking" ;
+VAL_ 832 RequestedMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
 VAL_ 768 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
 VAL_ 784 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
 VAL_ 800 Source 0 "FM" 1 "Bluetooth" 2 "USB" 3 "AUX" ;

@@ -6,8 +6,11 @@
  *   vcan0 chassis ──► rx-chassis (FIFO 60) ──safety──►  vcan2 rear zone   (immediately)
  *                                          └─comfort─► queue ─► fwd-comfort (FIFO 25) ─► vcan1
  *   vcan1 comfort ──► rx-comfort (FIFO 25)  firewall: comfort nodes may not use
- *                                           safety-domain ids; nothing is forwarded
- *                                           from comfort to chassis/rear.
+ *                                           safety-domain ids.  The only frames that
+ *                                           cross from comfort to chassis are explicit
+ *                                           request routes (src 1, dst 0 in routes.conf,
+ *                                           e.g. the head unit's drive-mode request),
+ *                                           each value- and rate-checked here.
  *
  * Mixed criticality on one CPU complex: the safety path runs at a priority no
  * comfort or infotainment work can pre-empt, so a CPU-hungry low-priority load
@@ -60,6 +63,9 @@ static struct {
     int fd_in[ZGW_VCAN_MAX_BUSES];  /* per-thread read fds                */
     int fd_out[ZGW_VCAN_MAX_BUSES]; /* safety path writes vcan2           */
     int fd_comfort_out;             /* comfort worker writes vcan1        */
+    int fd_req_out;                 /* request routes write vcan0         */
+    double req_tokens;              /* request-route rate limiter         */
+    uint64_t req_tokens_ts;
 
     pthread_mutex_t stats_lock;
     struct zgw_gw_stats stats;
@@ -139,6 +145,9 @@ static void comfort_enqueue(const struct zgw_can_frame *f)
 static void route_chassis_frame(const struct zgw_can_frame *f)
 {
     const struct zgw_route *r = zgw_routes_find(&gw.routes, f->id);
+    if (r != NULL && r->src == ZGW_BUS_COMFORT && r->dst == ZGW_BUS_CHASSIS) {
+        return; /* a request this gateway itself forwarded from the comfort bus */
+    }
     if (r == NULL || r->src != ZGW_BUS_CHASSIS) {
         count(&gw.stats.dropped_unknown); /* the IDS reports it */
         return;
@@ -204,8 +213,44 @@ static void *fwd_comfort_thread(void *arg)
     return NULL;
 }
 
-/* Comfort bus: local traffic only.  A safety-domain id appearing here means a
- * compromised infotainment / comfort node is trying to reach the chassis. */
+#define REQ_RATE_PER_SEC 4 /* request routes: sustained frames per second */
+#define REQ_BURST        4
+
+/* Comfort -> chassis request route (e.g. HU_DriveModeRequest 0x340).  The
+ * gateway is the only path between the domains, so it checks every request:
+ * exact length, value range (first byte 0..2, rest zero) and a token-bucket
+ * rate limit.  Anything else is dropped and counted as a firewall drop. */
+static void forward_request(const struct zgw_can_frame *f, uint64_t now)
+{
+    int ok = f->dlc >= 1 && f->data[0] <= 2;
+    for (unsigned i = 1; ok && i < f->dlc; i++) {
+        ok = f->data[i] == 0;
+    }
+    gw.req_tokens += (double)(now - gw.req_tokens_ts) / ZGW_NS_PER_SEC * REQ_RATE_PER_SEC;
+    gw.req_tokens_ts = now;
+    if (gw.req_tokens > REQ_BURST) {
+        gw.req_tokens = REQ_BURST;
+    }
+    if (ok && gw.req_tokens >= 1.0) {
+        gw.req_tokens -= 1.0;
+        ok = write(gw.fd_req_out, f, sizeof(*f)) == (ssize_t)sizeof(*f);
+    } else {
+        ok = 0;
+    }
+    pthread_mutex_lock(&gw.stats_lock);
+    if (ok) {
+        gw.stats.req_forwarded++;
+    } else {
+        gw.stats.req_rejected++;
+        gw.stats.dropped_firewall++;
+        gw.stats.last_firewall_id = f->id;
+    }
+    pthread_mutex_unlock(&gw.stats_lock);
+}
+
+/* Comfort bus: local traffic plus explicit request routes.  A safety-domain id
+ * appearing here means a compromised infotainment / comfort node is trying to
+ * reach the chassis. */
 static void *rx_comfort_thread(void *arg)
 {
     (void)arg;
@@ -232,6 +277,9 @@ static void *rx_comfort_thread(void *arg)
                 gw.stats.last_firewall_id = frames[i].id;
             }
             pthread_mutex_unlock(&gw.stats_lock);
+            if (r != NULL && r->src == ZGW_BUS_COMFORT && r->dst == ZGW_BUS_CHASSIS) {
+                forward_request(&frames[i], zgw_now_ns());
+            }
         }
     }
     return NULL;
@@ -470,6 +518,10 @@ int main(int argc, char **argv)
      * that does show up on the comfort bus was sent by someone else. */
     gw.fd_in[ZGW_BUS_COMFORT] = open_bus(ZGW_BUS_COMFORT, O_RDWR);
     gw.fd_out[ZGW_BUS_COMFORT] = gw.fd_comfort_out = gw.fd_in[ZGW_BUS_COMFORT];
+    /* separate write-only node on the chassis bus for request routes */
+    gw.fd_req_out = open_bus(ZGW_BUS_CHASSIS, O_WRONLY);
+    gw.req_tokens = REQ_BURST;
+    gw.req_tokens_ts = zgw_now_ns();
 
     name_attach_t *att = name_attach(NULL, ZGW_GATEWAY_NAME, 0);
     if (att == NULL) {

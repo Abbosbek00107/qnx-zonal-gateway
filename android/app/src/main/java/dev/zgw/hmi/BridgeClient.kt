@@ -112,6 +112,9 @@ data class VehicleState(
     val speed: Double?,
     val hvac: Hvac?,
     val audio: Audio?,
+    val drive: Drive?,
+    val vehicle: Vehicle?,
+    val tpms: DoubleArray?, // FL, FR, RL, RR in bar
     val gw: Gateway?,
     val idsAlerts: Long?,
     val idsHmi: Long?,
@@ -121,6 +124,10 @@ data class VehicleState(
                     val recirc: Boolean, val mode: Int, val compressorW: Int)
     data class Audio(val vol: Int, val mute: Boolean, val comp: Boolean, val src: Int,
                      val eff: Int, val bass: Int, val treble: Int)
+    /** VCU_DriveMode: active mode 0 Eco / 1 Comfort / 2 Sport, result of the last request. */
+    data class Drive(val mode: Int, val result: Int, val count: Int)
+    data class Vehicle(val gear: String, val ready: Boolean, val soc: Double, val rangeEv: Int,
+                       val rangeFuel: Int)
     data class Gateway(val safetyAvgUs: Double, val safetyMaxUs: Double, val miss: Long,
                        val quarantined: Int, val firewallDrops: Long)
     data class Bridge(val accepted: Long, val denied: Long, val rateLimited: Long,
@@ -131,6 +138,9 @@ data class VehicleState(
             val h = j.optJSONObject("hvac")
             val a = j.optJSONObject("audio")
             val g = j.optJSONObject("gw")
+            val dr = j.optJSONObject("drive")
+            val v = j.optJSONObject("vehicle")
+            val t = j.optJSONArray("tpms")
             val i = j.optJSONObject("ids")
             val b = j.getJSONObject("bridge")
             return VehicleState(
@@ -144,6 +154,12 @@ data class VehicleState(
                     Audio(it.getInt("vol"), it.getInt("mute") == 1, it.getInt("comp") == 1,
                           it.getInt("src"), it.getInt("eff"), it.getInt("bass"), it.getInt("treble"))
                 },
+                drive = dr?.let { Drive(it.getInt("mode"), it.getInt("result"), it.getInt("count")) },
+                vehicle = v?.let {
+                    Vehicle(it.getString("gear"), it.getInt("ready") == 1, it.getDouble("soc"),
+                            it.getInt("range_ev"), it.getInt("range_fuel"))
+                },
+                tpms = t?.let { a -> DoubleArray(4) { a.getDouble(it) } },
                 gw = g?.let {
                     Gateway(it.getDouble("safety_avg_us"), it.getDouble("safety_max_us"),
                             it.getLong("miss"), it.getInt("quarantined"), it.getLong("firewall_drops"))

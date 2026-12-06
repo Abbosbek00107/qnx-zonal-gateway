@@ -1,7 +1,8 @@
-# ZGW HMI — Android head-unit app
+# ZGW HMI — Android head-unit launcher
 
-An Android Automotive app that plays the **infotainment side** of the zonal
-gateway. It controls cabin climate and audio, and shows live what the QNX side
+An Android Automotive launcher that plays the **infotainment side** of the
+zonal gateway. It replaces the system home screen and system bars, controls
+climate and audio, requests the drive mode, and shows live what the QNX side
 allowed and what it refused.
 
 The app never touches CAN. It speaks the semantic text protocol of
@@ -17,15 +18,19 @@ the vehicle only through a narrow service owned by the safety side.
              ◄── STATE json, 5 Hz ──   (plain byte pipe)                  (all checks here)
 ```
 
-## Screen
+## Screens
 
-The screen has three columns, each with one job.
+A navigation rail on the left switches between five pages. The status bar at
+the top (speed, clock, QNX connection) belongs to the app, because the system
+bars are hidden.
 
-| Column | Shows | Sends |
+| Page | Shows | Sends |
 |---|---|---|
-| **Cabin climate** | Dial: measured cabin temperature (arc) and target (tick). Fan level, A/C, recirculation, air mode, compressor power. | `HVAC temp=… fan=… ac=… recirc=… mode=…` |
-| **Audio** | Requested volume, effective volume (speed-compensated by the audio ECU), source, mute. | `AUDIO vol=… mute=… comp=… src=…` |
-| **Trust boundary** | Three layers: Android → `zgw-hmi-bridge` → comfort CAN. Each reply flashes **ACCEPTED** (green), **DENIED BY QNX** or **REJECTED** (red). Counters for accepted, denied and rate-limited commands, plus IDS HMI alerts and gateway safety latency. | Self-tests: **Send brake frame** (`RAW 100#FF…`, must be denied) and **Command burst** (30 commands, must be rate-limited). |
+| **Home** | Gear and READY. A top view of the car with the four tyre pressures (amber below 1.9 bar), coloured by the drive mode. Battery and fuel range. Quick drive-mode, climate and now-playing cards. A "QNX vehicle side" card with safety-path latency, IDS alerts and this app's accepted/denied requests. | `DRIVE`, `HVAC temp=…` |
+| **Drive** | Eco / Comfort / Sport cards. The VCU's answer ("Sport accepted by the VCU", "Refused by the VCU: vehicle not READY", …). A **request path** (Android → bridge → gateway → VCU) that lights up green as far as the request got, and red at the stage that refused it. | `DRIVE mode=eco\|comfort\|sport` |
+| **Climate** | Dial with the measured cabin temperature (arc) and target (tick). Fan level, A/C, recirculation, air distribution, compressor power. | `HVAC temp=… fan=… ac=… recirc=… mode=…` |
+| **Media** | Demo player: generated cover art, progress, controls and a library of six made-up tracks. Playback is simulated, because the emulator runs without audio. Source and volume are real commands to the audio ECU, and the screen shows the speed-compensated amplifier level. | `AUDIO vol=… src=…` |
+| **Security** | Trust-boundary view that flashes **ACCEPTED** / **DENIED BY QNX** / **REJECTED** for every reply. Counters, safety latency, IDS alerts. Self-tests: **Send brake frame** (must be denied) and **Command burst** (must be rate-limited). Reply log. | `RAW 100#FF…`, 30 × `AUDIO` |
 
 Design rules:
 
@@ -49,8 +54,10 @@ is about 2.4 MB.
 | File | Contents |
 |---|---|
 | [`BridgeClient.kt`](app/src/main/java/dev/zgw/hmi/BridgeClient.kt) | Socket reader thread with reconnect back-off (0.5–4 s). A 3 s read timeout treats a silent link as dead. Writes go through a single-thread executor; callbacks arrive on the main thread. `VehicleState.parse` decodes a `STATE` line. |
-| [`Views.kt`](app/src/main/java/dev/zgw/hmi/Views.kt) | Palette, card helpers, and the custom views `Chip`, `CabinDial`, `LevelBar` and `BoundaryView` (all Canvas-drawn). |
-| [`MainActivity.kt`](app/src/main/java/dev/zgw/hmi/MainActivity.kt) | Layout, user actions, the reply log. |
+| [`MainActivity.kt`](app/src/main/java/dev/zgw/hmi/MainActivity.kt) | Launcher shell: navigation rail, status bar, immersive full screen, forwards bridge events to the pages. |
+| [`Pages.kt`](app/src/main/java/dev/zgw/hmi/Pages.kt) | The five pages (Home, Drive, Climate, Media, Security). |
+| [`Controllers.kt`](app/src/main/java/dev/zgw/hmi/Controllers.kt) | `DriveController`, which follows one drive-mode request through bridge, gateway and VCU. `MediaModel`, the simulated player. |
+| [`Views.kt`](app/src/main/java/dev/zgw/hmi/Views.kt), [`Widgets.kt`](app/src/main/java/dev/zgw/hmi/Widgets.kt), [`Icons.kt`](app/src/main/java/dev/zgw/hmi/Icons.kt) | Palette and Canvas-drawn views: `Chip`, `CabinDial`, `LevelBar`, `BoundaryView`, `CarTopView`, `ModeCard`, `RequestPathView`, `CoverView`, and line icons (own artwork). |
 
 The app targets compileSdk 34 and minSdk 29. It runs on phones and tablets too,
 because the automotive feature is declared `required=false`.
@@ -83,7 +90,7 @@ sdkmanager "emulator" "system-images;android-33;android-automotive;x86_64"
 avdmanager create avd -n zgw_aaos -k "system-images;android-33;android-automotive;x86_64" -d automotive_1024p_landscape
 ```
 
-Each session needs three terminals.
+Each session needs three terminals. When a real device is also connected, add `-s emulator-5554` to every `adb` command.
 
 1. **WSL terminal.** Make sure the QNX stack is running (`scripts/stack.sh start`), then start the forwarder:
    ```bash
@@ -99,6 +106,12 @@ Each session needs three terminals.
    adb install -r app\build\outputs\apk\debug\app-debug.apk
    adb shell am start -n dev.zgw.hmi/.MainActivity
    ```
+4. Optional: make it the home screen, so the head unit boots into it:
+   ```powershell
+   adb shell cmd role add-role-holder --user 10 android.app.role.HOME dev.zgw.hmi
+   ```
+   (`--user 10` is the driver profile on the AAOS emulator.) To undo it, use
+   `adb shell cmd role remove-role-holder --user 10 android.app.role.HOME dev.zgw.hmi`.
 
 The connection dot turns green and the chip shows `QNX bridge · 10.0.2.2`. The dashboard
 (`host/dashboard/server.py`) follows every change made in the app, because it

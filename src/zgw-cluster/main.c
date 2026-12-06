@@ -80,10 +80,13 @@ static struct {
     double coolant, fuel, outside;
     uint64_t engine_ts;
     /* VCU_Powertrain 0x230 */
-    int gear, ready, mode;
+    int gear, ready;
     double soc, power_kw;
     int range_ev, range_fuel;
     uint64_t vcu_ts;
+    /* VCU_DriveMode 0x234 */
+    int mode;
+    uint64_t mode_ts;
     /* TPMS_Status 0x240 */
     double tyre_bar[4];
     int tyre_c[4];
@@ -216,12 +219,15 @@ static void decode(const struct zgw_can_frame *f, uint64_t now)
     case 0x230:
         in.gear = d[0] & 7;
         in.ready = d[0] >> 3 & 1;
-        in.mode = d[0] >> 4 & 3;
         in.soc = d[1] * 0.5;
         in.range_ev = d[2] | (d[3] & 0x03) << 8;
         in.range_fuel = d[3] >> 2 | (d[4] & 0x0F) << 6;
         in.power_kw = (int8_t)d[5];
         in.vcu_ts = now;
+        break;
+    case 0x234:
+        in.mode = d[0] & 3;
+        in.mode_ts = now;
         break;
     case 0x240:
         for (int i = 0; i < 4; i++) {
@@ -364,7 +370,8 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
     if (vcu_ok) {
         jb(j, ",\"gear\":\"%s\",\"ready\":%d,\"mode\":\"%s\",\"soc\":%.1f,\"range_ev\":%d,"
               "\"range_fuel\":%d,\"power_kw\":%.0f",
-           GEARS[in.gear & 3], in.ready, MODES[in.mode & 3], in.soc, in.range_ev, in.range_fuel,
+           GEARS[in.gear & 3], in.ready, fresh(in.mode_ts, now, 300) ? MODES[in.mode & 3] : "?",
+           in.soc, in.range_ev, in.range_fuel,
            in.power_kw);
     } else {
         jb(j, ",\"gear\":null,\"ready\":0,\"mode\":null,\"soc\":null,\"range_ev\":null,"

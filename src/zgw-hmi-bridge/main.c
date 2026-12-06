@@ -24,9 +24,11 @@
  *   HELLO <name>                         -> OK HELLO zgw-hmi-bridge <ver>
  *   HVAC [temp=16..30] [fan=0..7] [ac=0|1] [recirc=0|1] [mode=0..3]
  *   AUDIO [vol=0..40] [mute=0|1] [comp=0|1] [src=0..7] [bass=-10..10] [treble=-10..10]
+ *   DRIVE mode=eco|comfort|sport         -> request; the VCU decides (STATE drive)
  *   RAW <id>#<hex>                       -> only 310/330
  *   PING                                 -> PONG
- *   pushed: STATE {"speed":..,"hvac":{..},"audio":{..},"gw":{..},"ids":{..},"bridge":{..}}
+ *   pushed: STATE {"speed":..,"hvac":{..},"audio":{..},"drive":{..},"gw":{..},"ids":{..},
+ *                  "bridge":{..}}
  *
  * SPDX-License-Identifier: MIT
  */
@@ -65,6 +67,13 @@ static struct {
     int fan, ac, recirc, mode, compressor_w;
     int volume, mute, comp, source, effective, bass, treble;
     uint64_t hvac_ts, audio_ts;
+    int drive_mode, drive_result, drive_count; /* VCU_DriveMode 0x234 */
+    uint64_t drive_ts;
+    int gear, ready, range_ev, range_fuel; /* VCU_Powertrain 0x230 */
+    double soc;
+    uint64_t vcu_ts;
+    double tyre_bar[4]; /* TPMS_Status 0x240 */
+    uint64_t tpms_ts;
     /* current head-unit request (kept in sync with any other head unit, e.g.
      * the web dashboard, by watching 0x310/0x330 on the bus) */
     uint8_t hvac_req[2];
@@ -103,7 +112,7 @@ static pthread_mutex_t ids_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void client_send(struct client *c, const char *fmt, ...)
 {
-    char buf[1400];
+    char buf[2048];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
@@ -262,6 +271,41 @@ static void cmd_audio(struct client *c, char *args)
                 src, bass, treble);
 }
 
+/* Drive mode is a powertrain function: the head unit may only *request* it.
+ * The request (0x340) crosses to the chassis bus through the gateway's request
+ * route, and the VCU accepts or refuses it - the answer comes back in STATE. */
+static void cmd_drive(struct client *c, char *args)
+{
+    static const char *const names[] = {"eco", "comfort", "sport"};
+    int mode = -1;
+    char *save, *tok;
+    for (tok = strtok_r(args, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (strncmp(tok, "mode=", 5) != 0) {
+            mode = -2;
+            break;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (strcmp(tok + 5, names[i]) == 0) {
+                mode = i;
+            }
+        }
+        if (mode < 0) {
+            mode = -2;
+            break;
+        }
+    }
+    if (mode < 0) {
+        client_send(c, "ERR DRIVE expected mode=eco|comfort|sport");
+        return;
+    }
+    uint8_t d[1] = {(uint8_t)mode};
+    if (send_frame(0x340, d, 1) != 0) {
+        client_send(c, "ERR DRIVE bus write failed");
+        return;
+    }
+    client_send(c, "OK DRIVE requested %s", names[mode]);
+}
+
 static void cmd_raw(struct client *c, char *args)
 {
     struct zgw_can_frame f;
@@ -345,6 +389,8 @@ static void handle_line(struct client *c, char *line)
         cmd_hvac(c, args);
     } else if (strcmp(line, "AUDIO") == 0) {
         cmd_audio(c, args);
+    } else if (strcmp(line, "DRIVE") == 0) {
+        cmd_drive(c, args);
     } else if (strcmp(line, "RAW") == 0) {
         cmd_raw(c, args);
     } else {
@@ -441,6 +487,26 @@ static void *bus_thread(void *arg)
                 veh.treble = (int8_t)d[4];
                 veh.audio_ts = now;
                 break;
+            case 0x230: /* VCU_Powertrain, forwarded by the gateway */
+                veh.gear = d[0] & 7;
+                veh.ready = d[0] >> 3 & 1;
+                veh.soc = d[1] * 0.5;
+                veh.range_ev = d[2] | (d[3] & 0x03) << 8;
+                veh.range_fuel = d[3] >> 2 | (d[4] & 0x0F) << 6;
+                veh.vcu_ts = now;
+                break;
+            case 0x240: /* TPMS_Status, forwarded by the gateway */
+                for (int w = 0; w < 4; w++) {
+                    veh.tyre_bar[w] = d[w] * 0.02;
+                }
+                veh.tpms_ts = now;
+                break;
+            case 0x234: /* VCU_DriveMode, forwarded by the gateway */
+                veh.drive_mode = d[0] & 3;
+                veh.drive_result = d[0] >> 4 & 0x0F;
+                veh.drive_count = d[1];
+                veh.drive_ts = now;
+                break;
             case 0x310: /* another head unit changed the request */
                 memcpy(veh.hvac_req, d, sizeof(veh.hvac_req));
                 break;
@@ -459,7 +525,7 @@ static void *bus_thread(void *arg)
 /* Build and push the STATE line to every client; called on the timer pulse. */
 static void push_state(void)
 {
-    char js[1200];
+    char js[1700];
     int n = 0;
     uint64_t now = zgw_now_ns();
 #define J(...) n += snprintf(js + n, n < (int)sizeof(js) ? sizeof(js) - (size_t)n : 0, __VA_ARGS__)
@@ -486,6 +552,27 @@ static void push_state(void)
     if (audio_ok) {
         J("{\"vol\":%d,\"mute\":%d,\"comp\":%d,\"src\":%d,\"eff\":%d,\"bass\":%d,\"treble\":%d}",
           veh.volume, veh.mute, veh.comp, veh.source, veh.effective, veh.bass, veh.treble);
+    } else {
+        J("null");
+    }
+    J(",\"drive\":");
+    if (now - veh.drive_ts < 500 * ZGW_NS_PER_MS) {
+        J("{\"mode\":%d,\"result\":%d,\"count\":%d}", veh.drive_mode, veh.drive_result,
+          veh.drive_count);
+    } else {
+        J("null");
+    }
+    J(",\"vehicle\":");
+    if (now - veh.vcu_ts < 500 * ZGW_NS_PER_MS) {
+        J("{\"gear\":\"%c\",\"ready\":%d,\"soc\":%.1f,\"range_ev\":%d,\"range_fuel\":%d}",
+          "PRND"[veh.gear & 3], veh.ready, veh.soc, veh.range_ev, veh.range_fuel);
+    } else {
+        J("null");
+    }
+    J(",\"tpms\":");
+    if (now - veh.tpms_ts < 1500 * ZGW_NS_PER_MS) {
+        J("[%.2f,%.2f,%.2f,%.2f]", veh.tyre_bar[0], veh.tyre_bar[1], veh.tyre_bar[2],
+          veh.tyre_bar[3]);
     } else {
         J("null");
     }

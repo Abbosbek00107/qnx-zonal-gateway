@@ -41,7 +41,10 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
 * **Android head unit behind a QNX trust boundary** — an Android Automotive app
   ([`android/`](android/)) controls climate and audio only through
   `zgw-hmi-bridge`. The bridge exposes a semantic API, an allowlist, range checks
-  and a rate limit, and reports to the IDS. A "hacked" head unit that sends a brake frame is denied
+  and a rate limit, and reports to the IDS. The app is a full launcher (home,
+  drive, climate, media, security). A drive-mode request crosses from comfort to
+  chassis only through a checked gateway request route, the VCU has the last word,
+  and the result appears on the QNX cluster. A "hacked" head unit that sends a brake frame is denied
   and raises an alert; with the allowlist off, the gateway firewall still drops it.
 
 ## Architecture

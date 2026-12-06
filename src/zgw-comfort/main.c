@@ -1,5 +1,6 @@
 /*
- * zgw-comfort - simulated comfort-domain ECUs (HVAC + audio amplifier).
+ * zgw-comfort - simulated ECUs: HVAC + audio amplifier on the comfort bus, and
+ * the drive-mode function of the VCU on the chassis bus.
  *
  * Lives on the comfort bus (vcan1) like real body ECUs:
  *   receives  HU_HvacRequest  0x310   from the head unit (dashboard)
@@ -14,6 +15,16 @@
  * with vehicle speed (speed-compensated volume).  If the gateway quarantines
  * the speed message, compensation falls back to 0 after a timeout - a safe
  * degraded mode instead of trusting stale or spoofed data.
+ *
+ * VCU drive-mode function (chassis bus, vcan0):
+ *   receives  HU_DriveModeRequest 0x340  forwarded by the gateway's request route
+ *             VCU_Powertrain      0x230  READY, battery SOC
+ *             ESC_Brake           0x100  ABS active
+ *   sends     VCU_DriveMode       0x234  every 100 ms: active mode, result of the
+ *                                        last request, request counter
+ * The VCU has the last word: a request is refused when the vehicle is not
+ * READY, Sport is refused below 15 % battery, and no change is made while ABS
+ * is braking.  The head unit only ever *asks*.
  *
  * Timing: a QNX timer delivers a pulse every 100 ms to this process's channel
  * (timer_create + SIGEV_PULSE), the classic QNX periodic-task pattern.
@@ -48,14 +59,22 @@ static struct {
     /* inputs from the chassis domain */
     double speed_kmh;
     uint64_t speed_ts;
+    /* VCU drive mode */
+    int drive_mode, drive_result, drive_count;
+    int ready, abs_active;
+    double soc;
 } st = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .cabin_c = 34.0, .target_c = 22.0, .outside_c = 31.0,
     .fan = 3, .ac = 1, .mode = 0,
     .volume = 12, .speed_comp = 1, .source = 1,
+    .drive_mode = 1, /* Comfort */
 };
 
-static int fd;
+enum { DRIVE_NONE, DRIVE_ACCEPTED, DRIVE_NOT_READY, DRIVE_BATTERY_LOW, DRIVE_BRAKING };
+static const char *const MODE_NAME[] = {"Eco", "Comfort", "Sport"};
+
+static int fd, fd_chassis;
 
 static int clampi(int v, int lo, int hi)
 {
@@ -94,6 +113,34 @@ static void handle(const struct zgw_can_frame *f)
     case 0x210: /* ECM_Engine (forwarded) */
         st.outside_c = d[2] * 0.5 - 40;
         break;
+    /* ---- chassis bus: VCU drive-mode function ---- */
+    case 0x230: /* VCU_Powertrain */
+        st.ready = d[0] >> 3 & 1;
+        st.soc = d[1] * 0.5;
+        break;
+    case 0x100: /* ESC_Brake */
+        st.abs_active = d[2] >> 1 & 1;
+        break;
+    case 0x340: { /* HU_DriveModeRequest, via the gateway request route */
+        int want = d[0] & 3;
+        if (want > 2) {
+            break;
+        }
+        if (!st.ready) {
+            st.drive_result = DRIVE_NOT_READY;
+        } else if (st.abs_active) {
+            st.drive_result = DRIVE_BRAKING;
+        } else if (want == 2 && st.soc < 15.0) {
+            st.drive_result = DRIVE_BATTERY_LOW;
+        } else {
+            st.drive_mode = want;
+            st.drive_result = DRIVE_ACCEPTED;
+        }
+        st.drive_count = (st.drive_count + 1) & 0xFF;
+        printf("vcu: drive mode request %s -> %s (result %d)\n", MODE_NAME[want],
+               MODE_NAME[st.drive_mode], st.drive_result);
+        break;
+    }
     default:
         break;
     }
@@ -103,11 +150,11 @@ static void handle(const struct zgw_can_frame *f)
 
 static void *rx_thread(void *arg)
 {
-    (void)arg;
-    zgw_name_thread("rx-comfort");
+    int bus_fd = (int)(intptr_t)arg;
+    zgw_name_thread(bus_fd == fd ? "rx-comfort" : "rx-chassis");
     struct zgw_can_frame frames[32];
     for (;;) {
-        ssize_t n = read(fd, frames, sizeof(frames));
+        ssize_t n = read(bus_fd, frames, sizeof(frames));
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
@@ -164,10 +211,20 @@ static void tick(void)
     f[1].data[2] = (uint8_t)clampi(effective, 0, 63);
     f[1].data[3] = (uint8_t)(int8_t)st.bass;
     f[1].data[4] = (uint8_t)(int8_t)st.treble;
+
+    struct zgw_can_frame vcu;
+    memset(&vcu, 0, sizeof(vcu));
+    vcu.id = 0x234; /* VCU_DriveMode */
+    vcu.dlc = 8;
+    vcu.data[0] = (uint8_t)(st.drive_mode | st.drive_result << 4);
+    vcu.data[1] = (uint8_t)st.drive_count;
     pthread_mutex_unlock(&st.lock);
 
     if (write(fd, f, sizeof(f)) != (ssize_t)sizeof(f)) {
         perror("comfort: write");
+    }
+    if (write(fd_chassis, &vcu, sizeof(vcu)) != (ssize_t)sizeof(vcu)) {
+        perror("comfort: write vcan0");
     }
 }
 
@@ -190,15 +247,22 @@ int main(int argc, char **argv)
         fprintf(stderr, "comfort: /dev/vcan1: %s\n", strerror(errno));
         return EXIT_FAILURE;
     }
+    fd_chassis = zgw_vcan_open(ZGW_BUS_CHASSIS, O_RDWR); /* the simulated VCU node */
+    if (fd_chassis == -1) {
+        fprintf(stderr, "comfort: /dev/vcan0: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
     int chid = ChannelCreate(0);
     if (chid == -1 || zgw_start_tick_timer(chid, TICK_MS, prio) != 0) {
         perror("comfort: timer");
         return EXIT_FAILURE;
     }
     pthread_t tid;
-    pthread_create(&tid, NULL, rx_thread, NULL);
+    pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd);
+    pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd_chassis);
 
-    printf("zgw-comfort %s: HVAC + audio ECUs on vcan1 (prio %d)\n", ZGW_VERSION, prio);
+    printf("zgw-comfort %s: HVAC + audio ECUs on vcan1, VCU drive mode on vcan0 (prio %d)\n",
+           ZGW_VERSION, prio);
     fflush(stdout);
 
     struct zgw_heartbeat hb;
