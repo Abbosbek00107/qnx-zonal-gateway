@@ -40,10 +40,13 @@ CYCLE = [
     (60, 0, 25, 0),
 ]
 GEAR_SPEEDS = [0, 15, 30, 50, 70, 95, 300]
+WHEELS = ("FL", "FR", "RL", "RR")
+TYRE_BAR = {"FL": 2.3, "FR": 2.3, "RL": 2.4, "RR": 2.4}  # cold pressures
+BATTERY_KWH = 40.0  # plug-in hybrid: battery + fuel tank
 
 
 class Vehicle:
-    def __init__(self) -> None:
+    def __init__(self, leak: str | None = None) -> None:
         self.t = 0.0
         self.speed = 0.0
         self.steer = 0.0
@@ -52,6 +55,11 @@ class Vehicle:
         self.throttle = 0.0
         self.coolant = 20.0
         self.fuel = 68.0
+        self.soc = 70.0
+        self.power = 0.0  # motor kW, negative = regenerative braking
+        self.tyre_temp = 18.0
+        self.pressure = dict(TYRE_BAR)
+        self.leak = leak  # wheel with a slow puncture (cluster warning demo)
 
     def step(self, dt: float) -> None:
         self.t += dt
@@ -76,6 +84,28 @@ class Vehicle:
         self.steer = new_steer
         self.coolant = min(90.0, self.coolant + dt * 0.5)
         self.fuel = max(5.0, self.fuel - dt * 0.002)
+
+        # powertrain: traction power from throttle, regeneration from braking
+        target_kw = self.throttle * 0.9 if self.brake < 2 else -min(60.0, self.brake * 0.8) * (self.speed > 5)
+        self.power += (target_kw - self.power) * min(1.0, dt * 3)
+        self.soc = min(100.0, max(5.0, self.soc - self.power * dt / 3600 / BATTERY_KWH * 100))
+        # tyres warm up with speed; pressure follows temperature
+        self.tyre_temp += (18 + self.speed * 0.15 - self.tyre_temp) * dt / 60
+        for w in WHEELS:
+            base = TYRE_BAR[w] + (self.tyre_temp - 18) * 0.004
+            if w == self.leak:
+                self.pressure[w] = max(1.2, self.pressure[w] - 0.02 * dt)
+            else:
+                self.pressure[w] = base
+
+    @property
+    def gear_lever(self) -> int:
+        """0 P, 1 R, 2 N, 3 D: parked for the first 3 s, then drive."""
+        return 0 if self.t < 3.0 else 3
+
+    @property
+    def ready(self) -> int:
+        return 1 if self.t >= 1.0 else 0
 
     @property
     def gear(self) -> int:
@@ -107,13 +137,22 @@ class Vehicle:
                 "Throttle": self.throttle, "Gear": self.gear,
             },
             "ECM_Engine": {"CoolantTemp": self.coolant, "FuelLevel": self.fuel, "OutsideTemp": 31.0},
+            "VCU_Powertrain": {
+                "GearLever": self.gear_lever, "Ready": self.ready, "DriveMode": 1,
+                "BatterySOC": self.soc, "RangeEV": self.soc * 1.65, "RangeFuel": self.fuel * 5.4,
+                "MotorPower": self.power,
+            },
+            "TPMS_Status": {
+                **{f"Pressure{w}": self.pressure[w] for w in WHEELS},
+                **{f"Temp{w}": self.tyre_temp for w in WHEELS},
+            },
         }
 
 
 def run_sim(sender: Sender, args: argparse.Namespace) -> None:
     db = Database(DBC_PATH)
     routes = {cid: r for cid, r in load_routes().items() if r["src"] == BUS_CHASSIS}
-    car = Vehicle()
+    car = Vehicle(leak=args.leak)
     counters = {cid: 0 for cid in routes}
     next_due = {cid: 0.0 for cid in routes}
     start = time.monotonic()
@@ -188,6 +227,8 @@ def main() -> None:
     s = sub.add_parser("sim", help="simulated vehicle")
     s.add_argument("--duration", type=float, default=0, help="seconds, 0 = forever")
     s.add_argument("-v", "--verbose", action="store_true")
+    s.add_argument("--leak", choices=["FL", "FR", "RL", "RR"],
+                   help="slow puncture on one tyre (TPMS warning demo)")
     lg = sub.add_parser("log", help="replay a candump -l log file")
     lg.add_argument("file")
     lg.add_argument("--map", default="can0=0,vcan0=0,can1=1,vcan1=1", help="iface=bus,...")

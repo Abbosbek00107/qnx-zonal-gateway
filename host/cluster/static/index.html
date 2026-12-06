@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZGW Cluster · QNX</title>
+<link rel="stylesheet" href="cluster.css">
+</head>
+<body>
+<div id="stage">
+
+  <!-- top strip: warning lamps · gear · conditions -->
+  <header>
+    <div class="lamps">
+      <span class="lamp" id="l-ready" title="Ready to drive">READY</span>
+      <svg class="lamp ico" id="l-brake" viewBox="0 0 24 24" aria-label="Brake"><title>Brake applied</title>
+        <circle cx="12" cy="12" r="6.5"/><path d="M4.2 6.5a10 10 0 0 0 0 11M19.8 6.5a10 10 0 0 1 0 11M12 8.5v4.2M12 15.2v.3"/></svg>
+      <svg class="lamp ico" id="l-abs" viewBox="0 0 24 24"><title>ABS active</title>
+        <circle cx="12" cy="12" r="8"/><text x="12" y="15" text-anchor="middle">ABS</text></svg>
+      <svg class="lamp ico warn" id="l-tpms" viewBox="0 0 24 24"><title>Low tyre pressure</title>
+        <path d="M6 5c-2 3-2 9 0 12h12c2-3 2-9 0-12M5 20h14M12 8v4.5M12 15v.3"/></svg>
+      <svg class="lamp ico crit" id="l-security" viewBox="0 0 24 24"><title>Network attack detected</title>
+        <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M12 8v5M12 15.6v.3"/></svg>
+      <svg class="lamp ico warn" id="l-speed" viewBox="0 0 24 24"><title>Speed source degraded</title>
+        <path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/><path d="M12 7v1.5"/></svg>
+      <svg class="lamp ico warn" id="l-fuel" viewBox="0 0 24 24"><title>Low fuel</title>
+        <path d="M5 20V5h8v15M4 20h10M5 10h8M13 8l3 2v7a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>
+    </div>
+    <div class="gearbox" id="gears"><b>P</b><b>R</b><b>N</b><b>D</b></div>
+    <div class="cond"><span id="clock">--:--</span><span id="outside">-- °C</span><span class="mode" id="mode">--</span></div>
+  </header>
+
+  <main>
+    <!-- trip computer -->
+    <section class="panel trip">
+      <h2>This drive</h2>
+      <div class="tiles">
+        <div><small>Time</small><strong id="t-dur">--</strong><em>min</em></div>
+        <div><small>Distance</small><strong id="t-dist">--</strong><em>km</em></div>
+        <div><small>Average</small><strong id="t-avg">--</strong><em>km/h</em></div>
+        <div><small>Energy</small><strong id="t-kwh">--</strong><em>kWh/100 km</em></div>
+      </div>
+      <div class="odo"><small>Odometer</small><span id="odo">--</span> km</div>
+      <div class="integrity">
+        <h2>Display data</h2>
+        <div><span>Speed source</span><b id="i-src">--</b></div>
+        <div><span>Forged frames rejected</span><b id="i-rej">--</b></div>
+        <div><span>Gateway safety path</span><b id="i-gw">--</b></div>
+      </div>
+    </section>
+
+    <!-- speed -->
+    <section class="speed">
+      <svg viewBox="0 0 400 330" class="dial">
+        <path id="arc-bg" class="arc-bg"/>
+        <path id="arc" class="arc"/>
+        <g id="ticks"></g>
+      </svg>
+      <div class="readout">
+        <div id="speed">--</div>
+        <div class="unit">km/h</div>
+        <div class="src" id="src"></div>
+      </div>
+      <div class="power">
+        <div class="pbar"><i id="p-regen"></i><span class="zero"></span><i id="p-drive"></i></div>
+        <div class="plabels"><span>charge</span><span id="p-kw">-- kW</span><span>power</span></div>
+      </div>
+    </section>
+
+    <!-- tyres -->
+    <section class="panel tyres">
+      <h2>Tyres <span id="tyre-temp"></span></h2>
+      <div class="car">
+        <svg viewBox="0 0 120 220" class="outline" aria-hidden="true">
+          <rect x="22" y="12" width="76" height="196" rx="30"/>
+          <path d="M30 70q30-14 60 0M30 150q30 12 60 0"/>
+          <rect class="tyre" id="w-FL" x="10" y="44" width="12" height="34" rx="5"/>
+          <rect class="tyre" id="w-FR" x="98" y="44" width="12" height="34" rx="5"/>
+          <rect class="tyre" id="w-RL" x="10" y="146" width="12" height="34" rx="5"/>
+          <rect class="tyre" id="w-RR" x="98" y="146" width="12" height="34" rx="5"/>
+        </svg>
+        <div class="p fl" id="p-FL">--</div><div class="p fr" id="p-FR">--</div>
+        <div class="p rl" id="p-RL">--</div><div class="p rr" id="p-RR">--</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- energy strip -->
+  <footer>
+    <div class="energy">
+      <svg viewBox="0 0 24 24" class="ico"><path d="M4 8h14v9H4zM18 11h2v3h-2M7 12.5h3M8.5 11v3M12.5 12.5h3"/></svg>
+      <div class="bar"><i id="soc-bar" class="b-soc"></i></div>
+      <span><b id="soc">--</b>%</span><span class="km"><b id="r-ev">--</b> km</span>
+    </div>
+    <div class="energy">
+      <svg viewBox="0 0 24 24" class="ico"><path d="M5 20V5h8v15M4 20h10M5 10h8M13 8l3 2v7a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>
+      <div class="bar"><i id="fuel-bar" class="b-fuel"></i></div>
+      <span><b id="fuel">--</b>%</span><span class="km"><b id="r-fuel">--</b> km</span>
+    </div>
+    <div class="total"><small>Total range</small><b id="r-total">--</b> km</div>
+    <div class="qnx" id="qnx">QNX · zgw-cluster</div>
+  </footer>
+
+  <div id="banner"></div>
+  <div id="nosignal"><div><b>No signal from QNX</b><span>zgw-cluster is silent. The display shows nothing rather than stale values.</span></div></div>
+</div>
+<script src="cluster.js"></script>
+</body>
+</html>

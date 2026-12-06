@@ -56,6 +56,7 @@ The message set is defined in [`data/dbc/zgw_demo.dbc`](../data/dbc/zgw_demo.dbc
 | `zgw-ids` | Intrusion detection: unknown id, E2E, rate, flood, timeout, firewall | FIFO 50 | `MsgSend` to gateway (priority inheritance), timer pulses |
 | `zgw-comfort` | Simulated HVAC + audio ECUs (they are separate hardware in a real car) | FIFO 40 | timer pulse loop (`MsgReceivePulse`) |
 | `zgw-telemetry` | Snapshot to the dashboard every 100 ms | FIFO 22 | `MsgSend` to every service, `devctl` |
+| `zgw-cluster` | Instrument cluster on the safety side: trusted speed source (E2E + quarantine check, ESC fallback), freshness, warning lamps, trip computer, persistent odometer ([details](cluster.md)) | FIFO 45 | read-only `/dev/vcan0`, `MsgSend` to gateway + IDS, timer pulses, atomic `rename()` |
 | `zgw-hmi-bridge` | Trust boundary for an Android head unit: TCP API, allowlist, rate limit, reports to IDS ([details](hmi-bridge.md)) | FIFO 24 | sockets, `MsgSend` `IDS_REPORT`, timer pulses |
 | `zgw-watchdog` | Starts services, heartbeat supervision, crash + hang recovery | FIFO 70 | `posix_spawn`, pulses, `waitpid` thread |
 | `zgw-load` | Demo workload: a runaway application busy on every core | FIFO 20 (configurable) | `ThreadCtl(_NTO_TCTL_RUNMASK)` |
@@ -67,6 +68,7 @@ Priority ladder (higher pre-empts lower):
 62  devc-vcan ingress     the "RX interrupt" of the virtual CAN controller
 60  gateway safety path   brake / steering forwarding
 50  zgw-ids               detection keeps up under load
+45  zgw-cluster           driver display: never starved by comfort or infotainment
 40  comfort ECUs          simulated external hardware
 25  gateway comfort path  comfort forwarding: above apps, below safety
 24  zgw-hmi-bridge        Android head-unit commands: trust boundary, below comfort path

@@ -102,6 +102,13 @@
             "problemMatcher": []
         },
         {
+            "label": "ZGW: Instrument cluster (http://localhost:8090)",
+            "type": "shell",
+            "command": "python3 host/cluster/server.py",
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
             "label": "ZGW: HMI bridge forwarder (Android emulator)",
             "type": "shell",
             "command": "python3 host/hmi/bridge_forward.py",
@@ -133,7 +140,7 @@
             "id": "app",
             "type": "pickString",
             "description": "Program to run on QNX",
-            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-hmi-bridge", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
+            "options": ["zgw-info", "devc-vcan", "zgw-gateway", "zgw-ids", "zgw-watchdog", "zgw-comfort", "zgw-telemetry", "zgw-hmi-bridge", "zgw-cluster", "zgw-ctl", "zgw-candump", "zgw-cansend", "zgw-load"],
             "default": "zgw-info"
         },
         {

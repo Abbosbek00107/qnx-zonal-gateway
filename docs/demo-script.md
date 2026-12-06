@@ -7,6 +7,7 @@
 | WSL terminal 1 | `scripts/vm.sh start`, then `scripts/stack.sh start` |
 | WSL terminal 2 | `python3 host/dashboard/server.py` (browser on <http://localhost:8080>) |
 | WSL terminal 3 | `python3 host/hmi/bridge_forward.py` (for the Android app) |
+| WSL terminal 4 | `python3 host/cluster/server.py` (instrument cluster on <http://localhost:8090>) |
 | PowerShell | `emulator -avd zgw_aaos -memory 1536 -no-snapshot -no-boot-anim`, then start **ZGW HMI** ([android/README.md](../android/README.md)) |
 | Extra terminal | `scripts/vm.sh ssh` for `pidin` and `zgw-ctl` |
 
@@ -17,8 +18,8 @@ Before recording:
 * Check that the app's connection dot is green, then press **Reset stats** on the
   dashboard.
 
-**Screen layout:** dashboard on the left (about 60 %), emulator window on the
-right. Then the Android part needs no window switching.
+**Screen layout:** instrument cluster across the top, dashboard bottom left,
+emulator bottom right. Then nothing needs window switching.
 
 ## Timeline
 
@@ -27,8 +28,8 @@ right. Then the Android part needs no window switching.
 | 0:00–0:20 | Dashboard, vehicle driving | "Cars are merging dozens of ECUs into zonal computers, so brakes and infotainment now share one machine. This is a zonal gateway on QNX 8.0. It guarantees that the brakes always win, and it detects CAN attacks." |
 | 0:20–0:40 | Architecture diagram (README), then `pidin -p zgw-gateway -f aenhp` | "Every part is its own QNX process. A virtual CAN driver, written as a resource manager, exposes three buses as files. The gateway forwards brake and steering at priority 60 and comfort traffic at 25." Show `rx-chassis 60f` and `fwd-comfort 25f`. |
 | 0:40–1:15 | Latency chart. Click **CPU overload 15 s** | "Now a runaway app takes every core at priority 20." The chart stays flat. "Safety latency stays at tens of microseconds, with zero deadline misses." Click **Naive**, wait, then **CPU overload** again. "The same software without priorities: seconds of delay, half the frames lost, and even false IDS alarms." Click **Prioritised**. |
-| 1:15–1:45 | Dashboard attacks | **Spoof speed** → E2E alert, *quarantined*. **Bus flood** → FLOOD alert, safety latency unchanged. |
-| 1:45–2:25 | **Android app** (right) + dashboard | "Real cockpits run Android in its own VM. Here is an Android Automotive head unit. It never touches CAN; it talks to one QNX service, the trust boundary." Change the temperature and volume in the app. The dashboard climate card follows, and the arrow flashes **ACCEPTED**. "Now pretend Android is hacked." Tap **Send brake frame** → **DENIED BY QNX**, and an HMI alert appears on the dashboard. Tap **Command burst** → most commands are rate-limited. "Android can ask for comfort. It can never reach the brakes." |
+| 1:15–1:45 | Dashboard attacks + cluster | **Spoof speed** → E2E alert, *quarantined*. Point at the cluster: "The driver display runs on QNX. The forged speed never reaches it: it switches to the ESC wheel speeds and turns amber." **Bus flood** → FLOOD alert, safety latency unchanged. |
+| 1:45–2:25 | **Android app** (right) + dashboard | "Real cockpits run Android in its own VM. Here is an Android Automotive head unit. It never touches CAN; it talks to one QNX service, the trust boundary." Change the temperature and volume in the app. The dashboard climate card follows, and the arrow flashes **ACCEPTED**. "Now pretend Android is hacked." Tap **Send brake frame** → **DENIED BY QNX**, and an HMI alert appears on the dashboard. Tap **Command burst** → most commands are rate-limited. "Android can ask for comfort. It can never reach the brakes." Close the emulator: the cluster keeps showing the speed. |
 | 2:25–2:50 | Services table | Click **Hang gateway**: the state turns *hung*, and restarts goes to 1. "The watchdog receives heartbeat pulses. A hang is detected in under a second and the service is restarted. **Crash IDS**: back in a quarter of a second." |
 | 2:50–3:00 | README / repo | "It's open source under MIT, and every QNX API is mapped in qnx-evidence.md. Thanks!" |
 

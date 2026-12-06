@@ -197,11 +197,15 @@ class Actions:
     def sim_running(self) -> bool:
         return self.sim is not None and self.sim.poll() is None
 
-    def set_sim(self, on: bool) -> None:
+    def set_sim(self, on: bool, leak: str | None = None) -> None:
+        if on and leak and self.sim_running():  # restart the drive with a slow puncture
+            self.sim.terminate()
+            self.sim.wait(timeout=3)
         if on and not self.sim_running():
+            extra = ["--leak", leak] if leak else []
             self.sim = self._bg([sys.executable, str(HOST_DIR / "replay" / "zgw_replay.py"),
-                                 "--target", self.ip, "sim"])
-            self.state.event("vehicle simulator started")
+                                 "--target", self.ip, "sim", *extra])
+            self.state.event(f"vehicle simulator started{f' (slow puncture {leak})' if leak else ''}")
         elif not on and self.sim_running():
             self.sim.terminate()
             self.state.event("vehicle simulator stopped (expect TIMEOUT alerts)")
@@ -291,7 +295,8 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
             if route in ("/api/hvac", "/api/audio"):
                 return self._json(hu.set(route.rsplit("/", 1)[1], body))
             if route == "/api/sim":
-                actions.set_sim(bool(body.get("on")))
+                leak = body.get("leak")
+                actions.set_sim(bool(body.get("on")), leak if leak in ("FL", "FR", "RL", "RR") else None)
             elif route == "/api/attack" and body.get("name") in ATTACKS:
                 actions.attack(body["name"])
             elif route == "/api/load":

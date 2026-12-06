@@ -32,6 +32,12 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
 * **Comfort domain** — simulated HVAC and audio ECUs on the comfort bus, driven
   from the dashboard acting as the head unit (temperature, fan, A/C, air mode,
   volume, source, EQ, speed-compensated volume).
+* **Instrument cluster on QNX** — `zgw-cluster` decides what the driver may
+  see: speed only from an E2E-verified, non-quarantined source (falls back to the
+  ESC wheel speeds under attack), stale data shown as `--`, warning lamps (tyre
+  pressure, security, brake, ABS), trip computer and a crash-safe odometer. The
+  browser cluster ([`host/cluster/`](host/cluster/)) only draws it — it keeps
+  running when Android is gone ([docs](docs/cluster.md)).
 * **Android head unit behind a QNX trust boundary** — an Android Automotive app
   ([`android/`](android/)) controls climate and audio only through
   `zgw-hmi-bridge`. The bridge exposes a semantic API, an allowlist, range checks
@@ -55,6 +61,7 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
        │                                  zgw-comfort   HVAC + audio ECUs on vcan1
        └──────────UDP JSON────────────────zgw-telemetry
                                           zgw-watchdog  posix_spawn + heartbeat pulses → restart
+ cluster (browser :8090) ◄──UDP 20 Hz──── zgw-cluster   FIFO 45, reads vcan0 · E2E · lamps · odometer
  Android emulator (AAOS)
  ZGW HMI app ───TCP 29540, text API──────► zgw-hmi-bridge allowlist · range · rate limit → vcan1
                                                         violations → zgw-ids (HMI alert)
@@ -74,6 +81,7 @@ used: [docs/qnx-evidence.md](docs/qnx-evidence.md) · measurements:
 | `zgw-watchdog` | [`src/zgw-watchdog/`](src/zgw-watchdog/) | Service launcher and supervisor (crash + hang recovery) |
 | `zgw-comfort` | [`src/zgw-comfort/`](src/zgw-comfort/) | HVAC + audio ECU simulation (timer-pulse driven) |
 | `zgw-telemetry` | [`src/zgw-telemetry/`](src/zgw-telemetry/) | Low-priority state publisher for the dashboard |
+| `zgw-cluster` | [`src/zgw-cluster/`](src/zgw-cluster/) | Instrument-cluster service: trusted speed source, freshness, warning lamps, trip computer, persistent odometer ([docs](docs/cluster.md)) |
 | `zgw-hmi-bridge` | [`src/zgw-hmi-bridge/`](src/zgw-hmi-bridge/) | Trust boundary for an Android head unit: semantic TCP API, allowlist, rate limit, IDS reporting ([docs](docs/hmi-bridge.md)) |
 | `zgw-ctl` | [`src/zgw-ctl/`](src/zgw-ctl/) | CLI: `stats`, `alerts`, `services`, `quarantine`, … |
 | `zgw-candump` / `zgw-cansend` | [`src/zgw-candump/`](src/zgw-candump/), [`src/zgw-cansend/`](src/zgw-cansend/) | Bus tools for the QNX shell |
@@ -98,6 +106,7 @@ make                                    # cross-compile all components for QNX
 scripts/deploy.sh                       # copy binaries + config to /data/zgw on the target
 scripts/stack.sh start                  # watchdog starts and supervises every service
 python3 host/dashboard/server.py        # dashboard + vehicle simulator -> http://localhost:8080
+python3 host/cluster/server.py          # instrument cluster -> http://localhost:8090
 ```
 
 Try it from the QNX shell (`scripts/vm.sh ssh`):

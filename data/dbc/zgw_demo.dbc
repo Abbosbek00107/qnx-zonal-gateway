@@ -4,7 +4,7 @@ NS_ :
 
 BS_:
 
-BU_: ESC EPS ECM HVAC AUDIO HU GW RZC
+BU_: ESC EPS ECM VCU TPMS HVAC AUDIO HU GW RZC IC
 
 CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scratch for this project (MIT licence) - not derived from any OEM database. Bus 0 = chassis, 1 = comfort, 2 = rear zone. Byte 6 low nibble = alive counter, byte 7 = E2E checksum on protected messages.";
 
@@ -40,6 +40,25 @@ BO_ 528 ECM_Engine: 8 ECM
  SG_ FuelLevel : 8|8@1+ (0.4,0) [0|100] "%" GW
  SG_ OutsideTemp : 16|8@1+ (0.5,-40) [-40|87] "degC" GW
 
+BO_ 560 VCU_Powertrain: 8 VCU
+ SG_ GearLever : 0|3@1+ (1,0) [0|3] "" IC
+ SG_ Ready : 3|1@1+ (1,0) [0|1] "" IC
+ SG_ DriveMode : 4|2@1+ (1,0) [0|2] "" IC
+ SG_ BatterySOC : 8|8@1+ (0.5,0) [0|100] "%" IC
+ SG_ RangeEV : 16|10@1+ (1,0) [0|1000] "km" IC
+ SG_ RangeFuel : 26|10@1+ (1,0) [0|1000] "km" IC
+ SG_ MotorPower : 40|8@1- (1,0) [-100|127] "kW" IC
+
+BO_ 576 TPMS_Status: 8 TPMS
+ SG_ PressureFL : 0|8@1+ (0.02,0) [0|5.1] "bar" IC
+ SG_ PressureFR : 8|8@1+ (0.02,0) [0|5.1] "bar" IC
+ SG_ PressureRL : 16|8@1+ (0.02,0) [0|5.1] "bar" IC
+ SG_ PressureRR : 24|8@1+ (0.02,0) [0|5.1] "bar" IC
+ SG_ TempFL : 32|8@1+ (1,-40) [-40|215] "degC" IC
+ SG_ TempFR : 40|8@1+ (1,-40) [-40|215] "degC" IC
+ SG_ TempRL : 48|8@1+ (1,-40) [-40|215] "degC" IC
+ SG_ TempRR : 56|8@1+ (1,-40) [-40|215] "degC" IC
+
 BO_ 768 HVAC_Status: 8 HVAC
  SG_ CabinTemp : 0|8@1+ (0.5,-10) [-10|50] "degC" HU
  SG_ TargetTemp : 8|8@1+ (0.5,0) [16|30] "degC" HU
@@ -73,6 +92,8 @@ BO_ 816 HU_AudioRequest: 8 HU
  SG_ Bass : 16|8@1- (1,0) [-10|10] "dB" AUDIO
  SG_ Treble : 24|8@1- (1,0) [-10|10] "dB" AUDIO
 
+VAL_ 560 GearLever 0 "P" 1 "R" 2 "N" 3 "D" ;
+VAL_ 560 DriveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
 VAL_ 768 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
 VAL_ 784 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
 VAL_ 800 Source 0 "FM" 1 "Bluetooth" 2 "USB" 3 "AUX" ;
