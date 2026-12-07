@@ -8,7 +8,7 @@ import android.graphics.RectF
 import android.view.View
 
 /** Line icons drawn on a 24 x 24 grid (own artwork, no icon packs). */
-enum class Icon { HOME, DRIVE, CLIMATE, MEDIA, SHIELD, PLAY, PAUSE, NEXT, PREV, BOLT, FUEL }
+enum class Icon { HOME, DRIVE, CLIMATE, MEDIA, SHIELD, PLAY, PAUSE, NEXT, PREV, BOLT, FUEL, VOLUME, DEFROST, MINUS, PLUS }
 
 class IconView(ctx: Context, var icon: Icon, color: Int = Pal.muted) : View(ctx) {
     var color = color
@@ -91,6 +91,23 @@ class IconView(ctx: Context, var icon: Icon, color: Int = Pal.muted) : View(ctx)
                 path.lineTo(10.5f, 21f); path.lineTo(18f, 10.5f); path.lineTo(12.5f, 10.5f); path.close()
                 c.drawPath(path, p)
             }
+            Icon.VOLUME -> {
+                path.moveTo(4f, 9.5f); path.lineTo(8f, 9.5f); path.lineTo(13f, 5.5f); path.lineTo(13f, 18.5f)
+                path.lineTo(8f, 14.5f); path.lineTo(4f, 14.5f); path.close()
+                path.moveTo(16f, 9f); path.quadTo(18.5f, 12f, 16f, 15f)
+                path.moveTo(18.5f, 6.5f); path.quadTo(22.5f, 12f, 18.5f, 17.5f)
+                c.drawPath(path, p)
+            }
+            Icon.DEFROST -> { // windscreen with rising air
+                path.moveTo(3.5f, 8f); path.quadTo(12f, 4.5f, 20.5f, 8f); path.lineTo(18.5f, 16f)
+                path.quadTo(12f, 14f, 5.5f, 16f); path.close()
+                for (x in floatArrayOf(8f, 12f, 16f)) {
+                    path.moveTo(x, 21f); path.quadTo(x - 1.6f, 18.5f, x, 16f); path.quadTo(x + 1.6f, 13.5f, x, 11f)
+                }
+                c.drawPath(path, p)
+            }
+            Icon.MINUS -> c.drawLine(6f, 12f, 18f, 12f, p)
+            Icon.PLUS -> { c.drawLine(6f, 12f, 18f, 12f, p); c.drawLine(12f, 6f, 12f, 18f, p) }
             Icon.FUEL -> {
                 path.moveTo(5f, 20f); path.lineTo(5f, 5f); path.lineTo(13f, 5f); path.lineTo(13f, 20f)
                 path.moveTo(4f, 20f); path.lineTo(14f, 20f)

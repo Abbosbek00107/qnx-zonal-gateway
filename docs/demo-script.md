@@ -8,7 +8,7 @@
 | WSL terminal 2 | `python3 host/dashboard/server.py` (browser on <http://localhost:8080>) |
 | WSL terminal 3 | `python3 host/hmi/bridge_forward.py` (for the Android app) |
 | WSL terminal 4 | `python3 host/cluster/server.py` (instrument cluster on <http://localhost:8090>) |
-| PowerShell | `emulator -avd zgw_aaos -memory 1536 -no-snapshot -no-boot-anim`, then start **ZGW HMI** ([android/README.md](../android/README.md)) |
+| PowerShell | `emulator -avd zgw_aaos -memory 1536 -no-snapshot -no-boot-anim -writable-system`, then start **ZGW HMI** ([android/README.md](../android/README.md)) |
 | Extra terminal | `scripts/vm.sh ssh` for `pidin` and `zgw-ctl` |
 
 Before recording:

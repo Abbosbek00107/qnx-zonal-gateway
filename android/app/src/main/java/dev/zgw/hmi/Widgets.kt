@@ -30,6 +30,8 @@ class CarTopView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     var accent = Pal.safety
         set(v) { field = v; invalidate() }
+    /** Small widget version: no glow, smaller numbers, no unit caption. */
+    var compact = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val t = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
@@ -37,6 +39,8 @@ class CarTopView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val h = height.toFloat()
+        val big = context.dp(if (compact) 14f else 22f)
+        val gap = context.dp(if (compact) 7f else 14f)
         val bw = h * 0.36f              // body width
         val cx = width / 2f
         val top = h * 0.04f
@@ -46,7 +50,7 @@ class CarTopView(ctx: Context) : View(ctx) {
         p.shader = LinearGradient(cx, top, cx, bot, Color.TRANSPARENT,
             Color.argb(40, Color.red(accent), Color.green(accent), Color.blue(accent)), Shader.TileMode.CLAMP)
         r.set(cx - bw * 0.9f, top, cx + bw * 0.9f, bot)
-        c.drawOval(r, p)
+        if (!compact) c.drawOval(r, p)
         p.shader = null
 
         // body
@@ -86,10 +90,11 @@ class CarTopView(ctx: Context) : View(ctx) {
 
             val label = bar?.let { "%.1f".format(it) } ?: "--"
             t.color = if (low) Pal.warning else Pal.text
-            t.textSize = context.dp(22f)
+            t.textSize = big
             t.textAlign = if (left) Paint.Align.RIGHT else Paint.Align.LEFT
-            val tx = if (left) x - context.dp(14f) else x + tw + context.dp(14f)
-            c.drawText(label, tx, y + th / 2 + context.dp(4f), t)
+            val tx = if (left) x - gap else x + tw + gap
+            c.drawText(label, tx, y + th / 2 + big * 0.2f, t)
+            if (compact) continue
             t.color = Pal.muted
             t.textSize = context.dp(11f)
             c.drawText("bar", tx, y + th / 2 + context.dp(20f), t)

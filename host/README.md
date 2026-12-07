@@ -15,7 +15,7 @@ the QNX target over the libvirt network. **Standard library only** — no `pip i
 | [`tests/`](tests/) | `python3 host/tests/test_dbc.py` (or `pytest host/tests`). |
 
 The target IP is detected from the libvirt DHCP leases; override with
-`QNX_IP=… ` or `--target`.
+`QNX_IP=… ` or `--target`
 
 ## Your own CAN logs
 

@@ -3,24 +3,18 @@ package dev.zgw.hmi
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * ZGW HMI - an Android head unit (launcher) that controls comfort functions and
@@ -37,18 +31,10 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
     override val media = MediaModel()
 
     private lateinit var pages: List<Page>
-    private lateinit var navItems: List<Pair<IconView, TextView>>
-    private lateinit var navBoxes: List<LinearLayout>
-    private lateinit var title: TextView
-    private lateinit var speedText: TextView
-    private lateinit var clockText: TextView
-    private lateinit var connDot: View
-    private lateinit var connText: TextView
-    private var current = 0
+    private lateinit var status: StatusBar
+    private lateinit var dock: Dock
+    private var current = PAGE_HOME
     private val main = Handler(Looper.getMainLooper())
-
-    private val titles = listOf("Home", "Drive", "Climate", "Media", "Security")
-    private val icons = listOf(Icon.HOME, Icon.DRIVE, Icon.CLIMATE, Icon.MEDIA, Icon.SHIELD)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,91 +76,36 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (current != 0) go(0) // a launcher never leaves on Back
+        if (current != PAGE_HOME) go(PAGE_HOME) // a launcher never leaves on Back
     }
 
     // ---------------------------------------------------------------- shell
 
+    /** One window: status bar, the page, and a dock that never goes away. */
     private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Pal.bg)
+        status = StatusBar(this) { askTarget() }
+        dock = Dock(this)
+        val root = column().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0C1424.toInt(), Pal.bg, 0xFF07090E.toInt()))
+            setPadding(dpi(22), dpi(10), dpi(22), dpi(14))
         }
-        root.addView(navRail(), LinearLayout.LayoutParams(dpi(92), MATCH_PARENT))
-
-        val right = column().apply { setPadding(dpi(8), dpi(12), dpi(20), dpi(16)) }
-        right.addView(topBar(), lp())
+        root.addView(status.root, lp(h = dpi(44)))
         val content = FrameLayout(this)
         pages.forEach { content.addView(it.root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
-        right.addView(content, lp(h = 0, weight = 1f, top = 14))
-        root.addView(right, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        root.addView(content, lp(h = 0, weight = 1f, top = 8))
+        root.addView(dock.root, lp(h = dpi(72), top = 12))
         return root
-    }
-
-    private fun navRail(): View = column().apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(0, dpi(18), 0, dpi(18))
-        addView(IconView(context, Icon.SHIELD, Pal.safety), LinearLayout.LayoutParams(dpi(34), dpi(34)))
-        addView(label("ZGW", 11f, Pal.muted, bold = true).apply { letterSpacing = 0.2f }, lp(WRAP_CONTENT, top = 2))
-        val items = mutableListOf<Pair<IconView, TextView>>()
-        val boxes = mutableListOf<LinearLayout>()
-        val list = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        titles.forEachIndexed { i, t ->
-            val icon = IconView(context, icons[i])
-            val text = label(t, 11.5f, Pal.muted)
-            val box = column().apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dpi(10), 0, dpi(8))
-                isClickable = true
-                setOnClickListener { go(i) }
-                addView(icon, LinearLayout.LayoutParams(dpi(30), dpi(30)))
-                addView(text, lp(WRAP_CONTENT, top = 4))
-            }
-            items += icon to text
-            boxes += box
-            list.addView(box, LinearLayout.LayoutParams(dpi(74), WRAP_CONTENT).apply { topMargin = dpi(10) })
-        }
-        navItems = items
-        navBoxes = boxes
-        addView(View(context), lp(h = 0, weight = 1f))
-        addView(list, lp(WRAP_CONTENT))
-        addView(View(context), lp(h = 0, weight = 1f))
-    }
-
-    private fun topBar(): View = row().apply {
-        title = label("Home", 24f, bold = true)
-        addView(title, lp(0, weight = 1f))
-        speedText = label("", 20f, bold = true)
-        addView(speedText, lp(WRAP_CONTENT, end = 22))
-        clockText = label("--:--", 20f)
-        addView(clockText, lp(WRAP_CONTENT, end = 22))
-        val conn = row().apply {
-            background = rounded(Pal.card, dp(20f), dpi(1), Pal.cardEdge)
-            setPadding(dpi(14), dpi(8), dpi(14), dpi(8))
-            connDot = View(context).apply { background = rounded(Pal.warning, dp(5f)) }
-            addView(connDot, LinearLayout.LayoutParams(dpi(10), dpi(10)).apply { marginEnd = dpi(8) })
-            connText = label("connecting…", 13f)
-            addView(connText)
-            isClickable = true
-            setOnClickListener { askTarget() }
-        }
-        addView(conn)
     }
 
     override fun go(page: Int) {
         current = page
         pages.forEachIndexed { i, p -> p.root.visibility = if (i == page) View.VISIBLE else View.GONE }
-        navItems.forEachIndexed { i, (icon, text) ->
-            val on = i == page
-            icon.color = if (on) Pal.safety else Pal.muted
-            text.setTextColor(if (on) Pal.text else Pal.muted)
-            navBoxes[i].background = if (on) rounded(Pal.card, dp(16f), dpi(1), Pal.cardEdge) else null
-        }
-        title.text = titles[page]
+        dock.select(page)
     }
 
     private fun tickClock() {
-        clockText.text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        status.tick()
         main.postDelayed(::tickClock, 15_000)
     }
 
@@ -204,8 +135,7 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
     // ---------------------------------------------------------------- bridge callbacks
 
     override fun onConnection(connected: Boolean, info: String) {
-        connDot.background = rounded(if (connected) Pal.good else Pal.critical, dp(5f))
-        connText.text = if (connected) "QNX" else "offline"
+        status.onConnection(connected)
         pages.forEach { it.onConnection(connected, info) }
     }
 
@@ -216,7 +146,8 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
 
     override fun onState(state: VehicleState) {
         this.state = state
-        speedText.text = state.speed?.let { "%.0f km/h".format(it) } ?: "-- km/h"
+        status.onState(state)
+        dock.onState(state)
         drive.onState(state.drive)
         pages.forEach { it.onState(state) }
     }

@@ -20,13 +20,18 @@ the vehicle only through a narrow service owned by the safety side.
 
 ## Screens
 
-A navigation rail on the left switches between five pages. The status bar at
-the top (speed, clock, QNX connection) belongs to the app, because the system
-bars are hidden.
+The app is one full-screen window, laid out like a production head unit:
+
+* **Status bar** (top): gear P R N D, speed, the playing track, electric range,
+  IDS state, QNX link, clock. The system bars are hidden, so this bar is ours.
+* **Page** (middle).
+* **Dock** (bottom, on every page): Home, Drive, Media, Security; cabin
+  temperature −/+, fan (opens Climate), A/C, defrost; mute and volume −/+.
+  Every dock control is a request to the HVAC or audio ECU through the bridge.
 
 | Page | Shows | Sends |
 |---|---|---|
-| **Home** | Gear and READY. A top view of the car with the four tyre pressures (amber below 1.9 bar), coloured by the drive mode. Battery and fuel range. Quick drive-mode, climate and now-playing cards. A "QNX vehicle side" card with safety-path latency, IDS alerts and this app's accepted/denied requests. | `DRIVE`, `HVAC temp=…` |
+| **Home** | The car on a night stage (own vector drawing). Its light blade and floor glow take the drive-mode colour, and the pressures of the visible wheels sit under them (amber below 1.9 bar). Gear and READY. Below: widgets for vehicle (battery, fuel, four tyre pressures), drive mode, now playing, and the QNX side (safety-path latency, IDS alerts, accepted/denied requests). | `DRIVE` |
 | **Drive** | Eco / Comfort / Sport cards. The VCU's answer ("Sport accepted by the VCU", "Refused by the VCU: vehicle not READY", …). A **request path** (Android → bridge → gateway → VCU) that lights up green as far as the request got, and red at the stage that refused it. | `DRIVE mode=eco\|comfort\|sport` |
 | **Climate** | Dial with the measured cabin temperature (arc) and target (tick). Fan level, A/C, recirculation, air distribution, compressor power. | `HVAC temp=… fan=… ac=… recirc=… mode=…` |
 | **Media** | Demo player: generated cover art, progress, controls and a library of six made-up tracks. Playback is simulated, because the emulator runs without audio. Source and volume are real commands to the audio ECU, and the screen shows the speed-compensated amplifier level. | `AUDIO vol=… src=…` |
@@ -54,8 +59,10 @@ is about 2.4 MB.
 | File | Contents |
 |---|---|
 | [`BridgeClient.kt`](app/src/main/java/dev/zgw/hmi/BridgeClient.kt) | Socket reader thread with reconnect back-off (0.5–4 s). A 3 s read timeout treats a silent link as dead. Writes go through a single-thread executor; callbacks arrive on the main thread. `VehicleState.parse` decodes a `STATE` line. |
-| [`MainActivity.kt`](app/src/main/java/dev/zgw/hmi/MainActivity.kt) | Launcher shell: navigation rail, status bar, immersive full screen, forwards bridge events to the pages. |
-| [`Pages.kt`](app/src/main/java/dev/zgw/hmi/Pages.kt) | The five pages (Home, Drive, Climate, Media, Security). |
+| [`MainActivity.kt`](app/src/main/java/dev/zgw/hmi/MainActivity.kt) | Launcher shell: immersive full screen, page switching, forwards bridge events to the bars and pages. |
+| [`Shell.kt`](app/src/main/java/dev/zgw/hmi/Shell.kt) | `StatusBar` and `Dock`. |
+| [`Home.kt`](app/src/main/java/dev/zgw/hmi/Home.kt) | Home page and `HeroCarView`, the side view of the car. |
+| [`Pages.kt`](app/src/main/java/dev/zgw/hmi/Pages.kt) | Drive, Climate, Media and Security pages. |
 | [`Controllers.kt`](app/src/main/java/dev/zgw/hmi/Controllers.kt) | `DriveController`, which follows one drive-mode request through bridge, gateway and VCU. `MediaModel`, the simulated player. |
 | [`Views.kt`](app/src/main/java/dev/zgw/hmi/Views.kt), [`Widgets.kt`](app/src/main/java/dev/zgw/hmi/Widgets.kt), [`Icons.kt`](app/src/main/java/dev/zgw/hmi/Icons.kt) | Palette and Canvas-drawn views: `Chip`, `CabinDial`, `LevelBar`, `BoundaryView`, `CarTopView`, `ModeCard`, `RequestPathView`, `CoverView`, and line icons (own artwork). |
 
@@ -99,7 +106,7 @@ Each session needs three terminals. When a real device is also connected, add `-
    Check it from Windows with `Test-NetConnection localhost -Port 29540`.
 2. **PowerShell.** Start the emulator. These settings fit beside the QNX VM:
    ```powershell
-   emulator -avd zgw_aaos -memory 1536 -no-snapshot -no-boot-anim
+   emulator -avd zgw_aaos -memory 1536 -no-snapshot -no-boot-anim -writable-system
    ```
 3. **PowerShell.** Install and start the app:
    ```powershell
@@ -129,3 +136,27 @@ watches the same CAN frames.
 
 Without the emulator, you can test the same protocol with the reference client
 (`python3 host/hmi/zgw_hmi_client.py shell`).
+
+### One-time emulator setup: wide screen, no second display
+
+The AAOS image opens a second "cluster" display next to the main one, and the
+default screen is 1024×768. For one wide head-unit window:
+
+1. In `%USERPROFILE%\.android\avd\zgw_aaos.avd\config.ini` set
+   `hw.lcd.width = 1920`, `hw.lcd.height = 1200`, `hw.lcd.density = 240`.
+2. Start the emulator with `-writable-system`, then clear the property that
+   creates the cluster display:
+   ```powershell
+   adb root
+   adb shell avbctl disable-verification
+   adb remount
+   adb reboot          # wait for boot
+   adb root
+   adb remount
+   adb shell "sed -i 's/^hwservicemanager.external.displays=.*/hwservicemanager.external.displays=/' /product/etc/build.prop"
+   adb reboot
+   ```
+
+The change lives in the AVD's writable overlay, so always start the emulator
+with `-writable-system`. Without the flag the stock image (and its cluster
+display) comes back.
