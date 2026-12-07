@@ -8,7 +8,7 @@ import android.graphics.RectF
 import android.view.View
 
 /** Line icons drawn on a 24 x 24 grid (own artwork, no icon packs). */
-enum class Icon { HOME, DRIVE, CLIMATE, MEDIA, SHIELD, PLAY, PAUSE, NEXT, PREV, BOLT, FUEL, VOLUME, DEFROST, MINUS, PLUS }
+enum class Icon { HOME, DRIVE, CLIMATE, MEDIA, SHIELD, PLAY, PAUSE, NEXT, PREV, BOLT, FUEL, VOLUME, DEFROST, MINUS, PLUS, LIGHT, LOCK, SUN, CLOSE }
 
 class IconView(ctx: Context, var icon: Icon, color: Int = Pal.muted) : View(ctx) {
     var color = color
@@ -106,6 +106,29 @@ class IconView(ctx: Context, var icon: Icon, color: Int = Pal.muted) : View(ctx)
                 }
                 c.drawPath(path, p)
             }
+            Icon.LIGHT -> { // headlamp with beams
+                path.moveTo(11f, 5f); path.cubicTo(3f, 5.5f, 3f, 18.5f, 11f, 19f); path.close()
+                path.moveTo(14f, 7f); path.lineTo(20.5f, 5.5f)
+                path.moveTo(14f, 12f); path.lineTo(21f, 12f)
+                path.moveTo(14f, 17f); path.lineTo(20.5f, 18.5f)
+                c.drawPath(path, p)
+            }
+            Icon.LOCK -> {
+                r.set(5.5f, 10.5f, 18.5f, 20.5f); c.drawRoundRect(r, 2f, 2f, p)
+                path.moveTo(8.5f, 10.5f); path.lineTo(8.5f, 7.5f)
+                path.cubicTo(8.5f, 2.8f, 15.5f, 2.8f, 15.5f, 7.5f); path.lineTo(15.5f, 10.5f)
+                path.moveTo(12f, 14.5f); path.lineTo(12f, 16.8f)
+                c.drawPath(path, p)
+            }
+            Icon.SUN -> {
+                c.drawCircle(12f, 12f, 3.6f, p)
+                for (k in 0 until 8) {
+                    val a = Math.toRadians(k * 45.0)
+                    c.drawLine(12f + (6.2 * Math.cos(a)).toFloat(), 12f + (6.2 * Math.sin(a)).toFloat(),
+                        12f + (8.6 * Math.cos(a)).toFloat(), 12f + (8.6 * Math.sin(a)).toFloat(), p)
+                }
+            }
+            Icon.CLOSE -> { c.drawLine(6.5f, 6.5f, 17.5f, 17.5f, p); c.drawLine(17.5f, 6.5f, 6.5f, 17.5f, p) }
             Icon.MINUS -> c.drawLine(6f, 12f, 18f, 12f, p)
             Icon.PLUS -> { c.drawLine(6f, 12f, 18f, 12f, p); c.drawLine(12f, 6f, 12f, 18f, p) }
             Icon.FUEL -> {

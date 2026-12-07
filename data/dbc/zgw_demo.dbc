@@ -4,7 +4,7 @@ NS_ :
 
 BS_:
 
-BU_: ESC EPS ECM VCU TPMS HVAC AUDIO HU GW RZC IC
+BU_: ESC EPS ECM VCU TPMS HVAC AUDIO HU GW RZC IC BCM
 
 CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scratch for this project (MIT licence) - not derived from any OEM database. Bus 0 = chassis, 1 = comfort, 2 = rear zone. Byte 6 low nibble = alive counter, byte 7 = E2E checksum on protected messages.";
 
@@ -90,6 +90,27 @@ BO_ 800 AUDIO_Status: 8 AUDIO
 
 BO_ 832 HU_DriveModeRequest: 1 HU
  SG_ RequestedMode : 0|2@1+ (1,0) [0|2] "" VCU
+
+BO_ 848 BCM_Status: 8 BCM
+ SG_ AutoHeadlights : 0|1@1+ (1,0) [0|1] "" HU
+ SG_ DaytimeRunningLights : 1|1@1+ (1,0) [0|1] "" HU
+ SG_ WelcomeLight : 2|1@1+ (1,0) [0|1] "" HU
+ SG_ AmbientLevel : 8|8@1+ (1,0) [0|10] "" HU
+ SG_ AutoLock : 16|1@1+ (1,0) [0|1] "" HU
+ SG_ MirrorFold : 17|1@1+ (1,0) [0|1] "" HU
+ SG_ ChildLock : 18|1@1+ (1,0) [0|1] "" HU
+ SG_ DoorsLocked : 24|1@1+ (1,0) [0|1] "" HU
+ SG_ DisplayDimmer : 32|8@1+ (1,0) [1|10] "" HU
+
+BO_ 864 HU_BodyRequest: 4 HU
+ SG_ AutoHeadlights : 0|1@1+ (1,0) [0|1] "" BCM
+ SG_ DaytimeRunningLights : 1|1@1+ (1,0) [0|1] "" BCM
+ SG_ WelcomeLight : 2|1@1+ (1,0) [0|1] "" BCM
+ SG_ AmbientLevel : 8|8@1+ (1,0) [0|10] "" BCM
+ SG_ AutoLock : 16|1@1+ (1,0) [0|1] "" BCM
+ SG_ MirrorFold : 17|1@1+ (1,0) [0|1] "" BCM
+ SG_ ChildLock : 18|1@1+ (1,0) [0|1] "" BCM
+ SG_ DisplayDimmer : 24|8@1+ (1,0) [1|10] "" BCM
 
 BO_ 816 HU_AudioRequest: 8 HU
  SG_ Volume : 0|6@1+ (1,0) [0|40] "" AUDIO

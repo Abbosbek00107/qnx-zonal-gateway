@@ -191,7 +191,9 @@ class Dock(private val host: Host) {
         host.send("AUDIO vol=$volume")
     }
 
-    fun select(page: Int) = nav.forEach { (i, b) -> b.active = i == page }
+    fun select(page: Int) = nav.forEach { (i, b) -> if (i != PAGE_CLIMATE) b.active = i == page }
+
+    fun setClimate(open: Boolean) { nav.getValue(PAGE_CLIMATE).active = open }
 
     fun onState(s: VehicleState) {
         val now = SystemClock.uptimeMillis()

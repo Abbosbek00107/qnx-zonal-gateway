@@ -25,15 +25,19 @@ The app is one full-screen window, laid out like a production head unit:
 * **Status bar** (top): gear P R N D, speed, the playing track, electric range,
   IDS state, QNX link, clock. The system bars are hidden, so this bar is ours.
 * **Page** (middle).
-* **Dock** (bottom, on every page): Home, Drive, Media, Security; cabin
-  temperature −/+, fan (opens Climate), A/C, defrost; mute and volume −/+.
-  Every dock control is a request to the HVAC or audio ECU through the bridge.
+* **Dock** (bottom, on every page): Home, Settings, Media, Security; cabin
+  temperature −/+, fan (opens the climate panel), A/C, defrost; mute and
+  volume −/+. Every dock control is a request to the HVAC or audio ECU through
+  the bridge.
+
+Nothing is stored in the app. Every switch and slider sends a request to an
+ECU on QNX and moves only when that ECU reports the new state in `STATE`.
 
 | Page | Shows | Sends |
 |---|---|---|
 | **Home** | The car on a night stage (own vector drawing). Its light blade and floor glow take the drive-mode colour, and the pressures of the visible wheels sit under them (amber below 1.9 bar). Gear and READY. Below: widgets for vehicle (battery, fuel, four tyre pressures), drive mode, now playing, and the QNX side (safety-path latency, IDS alerts, accepted/denied requests). | `DRIVE` |
-| **Drive** | Eco / Comfort / Sport cards. The VCU's answer ("Sport accepted by the VCU", "Refused by the VCU: vehicle not READY", …). A **request path** (Android → bridge → gateway → VCU) that lights up green as far as the request got, and red at the stage that refused it. | `DRIVE mode=eco\|comfort\|sport` |
-| **Climate** | Dial with the measured cabin temperature (arc) and target (tick). Fan level, A/C, recirculation, air distribution, compressor power. | `HVAC temp=… fan=… ac=… recirc=… mode=…` |
+| **Settings** | Categories on the left, one pane on the right. Each row shows which ECU owns the setting. **Drive**: Eco / Comfort / Sport, the VCU's answer and the **request path** (Android → bridge → gateway → VCU), green as far as the request got and red where it was refused. **Lighting**: automatic headlights, daytime running lights, welcome light, ambient level. **Locks**: live door-lock state from the BCM, lock when driving, mirror folding, child lock. **Battery**: charge and ranges from the VCU, read-only by design. **Sound**: speed-compensated volume, bass, treble. **Display**: screen brightness, which follows the BCM dimmer signal. | `DRIVE mode=…`, `BODY …`, `AUDIO comp=… bass=… treble=…` |
+| **Climate panel** | Slides up over the current page above the dock; a tap outside closes it. Dial with the measured cabin temperature (arc) and target (tick), fan level, A/C, recirculation, air distribution, compressor power. | `HVAC fan=… ac=… recirc=… mode=…` |
 | **Media** | Demo player: generated cover art, progress, controls and a library of six made-up tracks. Playback is simulated, because the emulator runs without audio. Source and volume are real commands to the audio ECU, and the screen shows the speed-compensated amplifier level. | `AUDIO vol=… src=…` |
 | **Security** | Trust-boundary view that flashes **ACCEPTED** / **DENIED BY QNX** / **REJECTED** for every reply. Counters, safety latency, IDS alerts. Self-tests: **Send brake frame** (must be denied) and **Command burst** (must be rate-limited). Reply log. | `RAW 100#FF…`, 30 × `AUDIO` |
 
@@ -61,8 +65,9 @@ is about 2.4 MB.
 | [`BridgeClient.kt`](app/src/main/java/dev/zgw/hmi/BridgeClient.kt) | Socket reader thread with reconnect back-off (0.5–4 s). A 3 s read timeout treats a silent link as dead. Writes go through a single-thread executor; callbacks arrive on the main thread. `VehicleState.parse` decodes a `STATE` line. |
 | [`MainActivity.kt`](app/src/main/java/dev/zgw/hmi/MainActivity.kt) | Launcher shell: immersive full screen, page switching, forwards bridge events to the bars and pages. |
 | [`Shell.kt`](app/src/main/java/dev/zgw/hmi/Shell.kt) | `StatusBar` and `Dock`. |
-| [`Home.kt`](app/src/main/java/dev/zgw/hmi/Home.kt) | Home page and `HeroCarView`, the side view of the car. |
-| [`Pages.kt`](app/src/main/java/dev/zgw/hmi/Pages.kt) | Drive, Climate, Media and Security pages. |
+| [`Home.kt`](app/src/main/java/dev/zgw/hmi/Home.kt), [`Car.kt`](app/src/main/java/dev/zgw/hmi/Car.kt) | Home page and `HeroCarView`, the side view of the car. |
+| [`Settings.kt`](app/src/main/java/dev/zgw/hmi/Settings.kt) | Vehicle settings: drive, lighting, locks, battery, sound, display. |
+| [`Pages.kt`](app/src/main/java/dev/zgw/hmi/Pages.kt) | Climate panel, Media and Security pages. |
 | [`Controllers.kt`](app/src/main/java/dev/zgw/hmi/Controllers.kt) | `DriveController`, which follows one drive-mode request through bridge, gateway and VCU. `MediaModel`, the simulated player. |
 | [`Views.kt`](app/src/main/java/dev/zgw/hmi/Views.kt), [`Widgets.kt`](app/src/main/java/dev/zgw/hmi/Widgets.kt), [`Icons.kt`](app/src/main/java/dev/zgw/hmi/Icons.kt) | Palette and Canvas-drawn views: `Chip`, `CabinDial`, `LevelBar`, `BoundaryView`, `CarTopView`, `ModeCard`, `RequestPathView`, `CoverView`, and line icons (own artwork). |
 

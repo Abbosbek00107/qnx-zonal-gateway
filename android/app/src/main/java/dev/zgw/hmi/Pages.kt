@@ -75,67 +75,12 @@ fun driveStatusColor(s: DriveController.Status?) = when (s?.ok) {
 }
 
 // =================================================================================
-//  Drive
-// =================================================================================
-
-class DrivePage(host: Host) : Page(host) {
-    private val cards = listOf(
-        ModeCard(ctx, 0, "Gentle response, maximum electric range, stronger regeneration."),
-        ModeCard(ctx, 1, "Balanced response for everyday driving."),
-        ModeCard(ctx, 2, "Sharp throttle response. The VCU refuses it below 15 % battery."),
-    )
-    private val status = ctx.label("", 18f, bold = true)
-    private val path = RequestPathView(ctx)
-    private val vehicle = ctx.label("", 14f, Pal.muted)
-
-    override val root: View = ctx.column().apply {
-        val r = ctx.row(Gravity.TOP)
-        cards.forEachIndexed { i, c ->
-            c.setOnClickListener { host.drive.request(c.mode) }
-            r.addView(c, ctx.lp(0, MATCH_PARENT, end = if (i < 2) 14 else 0, weight = 1f))
-        }
-        addView(r, ctx.lp(h = ctx.dpi(190)))
-        addView(status, ctx.lp(top = 22))
-        addView(vehicle, ctx.lp(top = 4))
-        addView(ctx.card("Request path").apply {
-            addView(path, ctx.lp(top = 10))
-            addView(ctx.label("The head unit only asks. QNX checks the request twice (bridge, gateway) " +
-                "before it reaches the chassis bus, and the VCU has the last word. The active mode " +
-                "comes back from the VCU and is shown on the QNX instrument cluster too.", 13f, Pal.muted),
-                ctx.lp(top = 8))
-        }, ctx.lp(top = 18))
-    }
-
-    fun onDrive() {
-        val pend = host.drive.pendingMode
-        val active = host.state?.drive?.mode
-        cards.forEach {
-            it.active = active == it.mode && pend == null
-            it.pending = pend == it.mode
-        }
-        val s = host.drive.status
-        status.text = s?.text ?: (active?.let { "${MODE_NAMES[it]} is active" } ?: "Waiting for the VCU…")
-        status.setTextColor(if (s == null) Pal.text else driveStatusColor(s))
-        if (s != null && s.ok != null) path.show(s.reached, s.refusedAt)
-    }
-
-    override fun onState(s: VehicleState) {
-        val v = s.vehicle
-        vehicle.text = v?.let {
-            "Gear ${it.gear}  ·  ${if (it.ready) "READY" else "not ready"}  ·  battery %.0f %%".format(it.soc)
-        } ?: "No powertrain data from QNX"
-        onDrive()
-    }
-}
-
-// =================================================================================
-//  Climate
+//  Climate: a panel that slides up over the current page, above the dock
 // =================================================================================
 
 class ClimatePage(host: Host) : Page(host) {
     private val dial = CabinDial(ctx)
-    private val setText = ctx.label("set --", 22f, bold = true).apply { gravity = Gravity.CENTER; minWidth = ctx.dpi(130) }
-    private val fanText = ctx.label("Fan", 14f, Pal.muted)
+    private val fanText = ctx.label("Fan", 15f)
     private val fanBar = LevelBar(ctx, 7, Pal.safety, segments = true).apply { onPick = { host.send("HVAC fan=$it") } }
     private val acChip = Chip(ctx, "A/C").apply { setOnClickListener { host.send("HVAC ac=${if (on) 0 else 1}") } }
     private val recircChip = Chip(ctx, "Recirculate").apply { setOnClickListener { host.send("HVAC recirc=${if (on) 0 else 1}") } }
@@ -143,38 +88,41 @@ class ClimatePage(host: Host) : Page(host) {
         Chip(ctx, n).apply { setOnClickListener { host.send("HVAC mode=$i") } }
     }
     private val compressor = ctx.label("", 14f, Pal.muted)
-    private var target = 22.0
 
-    override val root: View = ctx.row(Gravity.TOP).apply {
-        addView(ctx.card("Cabin temperature").apply {
-            addView(dial, ctx.lp(h = 0, weight = 1f, top = 6))
-            val r = ctx.row(Gravity.CENTER)
-            r.addView(Chip(ctx, "   −   ").apply { setOnClickListener { setTarget(target - 0.5) } })
-            r.addView(setText)
-            r.addView(Chip(ctx, "   +   ").apply { setOnClickListener { setTarget(target + 0.5) } })
-            addView(r, ctx.lp(top = 6))
-        }, ctx.lp(0, MATCH_PARENT, end = 14, weight = 1.1f))
-        addView(ctx.card("Air").apply {
-            addView(fanText, ctx.lp(top = 10))
-            addView(fanBar, ctx.lp(top = 4))
-            val t = ctx.row()
-            t.addView(acChip, ctx.lp(0, end = 8, weight = 1f))
-            t.addView(recircChip, ctx.lp(0, weight = 1f))
-            addView(t, ctx.lp(top = 18))
-            addView(ctx.label("Air distribution", 14f, Pal.muted), ctx.lp(top = 20))
-            val m = ctx.row()
-            modeChips.forEachIndexed { i, c -> m.addView(c, ctx.lp(0, end = if (i < 3) 8 else 0, weight = 1f)) }
-            addView(m, ctx.lp(top = 8))
-            addView(compressor, ctx.lp(top = 20))
-            addView(ctx.label("The HVAC ECU (zgw-comfort on QNX) runs the cabin model; this screen sends " +
-                "requests and shows its status.", 12.5f, Pal.muted), ctx.lp(top = 10))
-        }, ctx.lp(0, MATCH_PARENT, weight = 1f))
-    }
+    override val root: View = ctx.column().apply {
+        background = rounded(0xFF1A202C.toInt(), ctx.dp(24f), ctx.dpi(1), Pal.faint)
+        elevation = ctx.dp(16f)
+        setPadding(ctx.dpi(24), ctx.dpi(14), ctx.dpi(24), ctx.dpi(18))
+        isClickable = true // taps on the panel must not fall through and close it
 
-    private fun setTarget(t: Double) {
-        target = t.coerceIn(16.0, 30.0)
-        setText.text = "set %.1f°".format(target)
-        host.send("HVAC temp=%.1f".format(java.util.Locale.US, target))
+        val head = ctx.row()
+        head.addView(ctx.label("CLIMATE", 12f, Pal.muted, bold = true).apply { letterSpacing = 0.12f }, ctx.lp(0, weight = 1f))
+        head.addView(compressor, ctx.lp(WRAP_CONTENT, end = 14))
+        head.addView(IconView(ctx, Icon.CLOSE, Pal.muted).apply { setOnClickListener { host.go(PAGE_CLIMATE) } },
+            LinearLayout.LayoutParams(ctx.dpi(26), ctx.dpi(26)))
+        addView(head)
+
+        val body = ctx.row(Gravity.CENTER_VERTICAL)
+        body.addView(dial, LinearLayout.LayoutParams(ctx.dpi(250), ctx.dpi(196)).apply { marginEnd = ctx.dpi(28) })
+
+        val air = ctx.column()
+        air.addView(fanText)
+        air.addView(fanBar, ctx.lp(top = 2))
+        val t = ctx.row()
+        t.addView(acChip, ctx.lp(0, end = 8, weight = 1f))
+        t.addView(recircChip, ctx.lp(0, weight = 1f))
+        air.addView(t, ctx.lp(top = 12))
+        body.addView(air, ctx.lp(0, end = 28, weight = 1f))
+
+        val flow = ctx.column()
+        flow.addView(ctx.label("Air distribution", 15f))
+        val m = ctx.row()
+        modeChips.forEachIndexed { i, c -> m.addView(c, ctx.lp(0, end = if (i < 3) 8 else 0, weight = 1f)) }
+        flow.addView(m, ctx.lp(top = 10))
+        flow.addView(ctx.label("The HVAC ECU on QNX runs the cabin model. Temperature is on the dock: " +
+            "the − and + buttons.", 13f, Pal.muted), ctx.lp(top = 14))
+        body.addView(flow, ctx.lp(0, weight = 1.15f))
+        addView(body, ctx.lp(top = 6))
     }
 
     override fun onState(s: VehicleState) {
@@ -183,18 +131,13 @@ class ClimatePage(host: Host) : Page(host) {
         dial.target = h?.target
         dial.invalidate()
         if (h != null) {
-            target = h.target
-            setText.text = "set %.1f°".format(h.target)
             fanBar.value = h.fan
             fanText.text = "Fan  ${h.fan}/7"
             acChip.on = h.ac
             recircChip.on = h.recirc
             modeChips.forEachIndexed { i, c -> c.on = i == h.mode }
             compressor.text = if (h.compressorW > 0) "Compressor ${h.compressorW} W" else "Compressor off"
-        } else {
-            setText.text = "set --"
-            compressor.text = "HVAC ECU silent"
-        }
+        } else compressor.text = "HVAC ECU silent"
     }
 }
 

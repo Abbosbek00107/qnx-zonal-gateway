@@ -1,14 +1,22 @@
 /*
- * zgw-comfort - simulated ECUs: HVAC + audio amplifier on the comfort bus, and
- * the drive-mode function of the VCU on the chassis bus.
+ * zgw-comfort - simulated ECUs: HVAC, audio amplifier and body controller
+ * (BCM) on the comfort bus, and the drive-mode function of the VCU on the
+ * chassis bus.
  *
  * Lives on the comfort bus (vcan1) like real body ECUs:
  *   receives  HU_HvacRequest  0x310   from the head unit (dashboard)
  *             HU_AudioRequest 0x330   from the head unit
+ *             HU_BodyRequest  0x360   from the head unit (lighting, locks)
  *             ECM_Vehicle     0x200   vehicle speed, forwarded by the gateway
  *             ECM_Engine      0x210   outside temperature, forwarded by the gateway
  *   sends     HVAC_Status     0x300   every 100 ms
  *             AUDIO_Status    0x320   every 100 ms
+ *             BCM_Status      0x350   every 100 ms
+ *
+ * The BCM keeps the convenience settings (automatic headlights, daytime
+ * running lights, welcome light, ambient light level, auto-lock, mirror
+ * folding, child lock, display dimmer) and acts on them: with auto-lock the doors lock above
+ * 15 km/h and unlock in P.
  *
  * The HVAC model moves the cabin temperature towards the set point depending
  * on fan level, A/C and outside temperature; the amplifier raises the volume
@@ -61,14 +69,19 @@ static struct {
     uint64_t speed_ts;
     /* VCU drive mode */
     int drive_mode, drive_result, drive_count;
-    int ready, abs_active;
+    int ready, abs_active, gear;
     double soc;
+    /* BCM */
+    int lights, ambient, convenience; /* bit fields as in BCM_Status */
+    int dimmer;                       /* display illumination 1..10 */
+    int doors_locked;
 } st = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .cabin_c = 34.0, .target_c = 22.0, .outside_c = 31.0,
     .fan = 3, .ac = 1, .mode = 0,
     .volume = 12, .speed_comp = 1, .source = 1,
     .drive_mode = 1, /* Comfort */
+    .lights = 0x07, .ambient = 6, .convenience = 0x01, .dimmer = 8,
 };
 
 enum { DRIVE_NONE, DRIVE_ACCEPTED, DRIVE_NOT_READY, DRIVE_BATTERY_LOW, DRIVE_BRAKING };
@@ -106,6 +119,14 @@ static void handle(const struct zgw_can_frame *f)
         printf("audio: vol %d mute %d src %d bass %d treble %d comp %d\n", st.volume, st.mute,
                st.source, st.bass, st.treble, st.speed_comp);
         break;
+    case 0x360: /* HU_BodyRequest */
+        st.lights = d[0] & 0x07;
+        st.ambient = clampi(d[1], 0, 10);
+        st.convenience = d[2] & 0x07;
+        st.dimmer = clampi(d[3], 1, 10);
+        printf("bcm: lights %#x ambient %d convenience %#x dimmer %d\n", (unsigned)st.lights,
+               st.ambient, (unsigned)st.convenience, st.dimmer);
+        break;
     case 0x200: /* ECM_Vehicle (forwarded) */
         st.speed_kmh = (d[0] | d[1] << 8) * 0.01;
         st.speed_ts = zgw_now_ns();
@@ -115,6 +136,7 @@ static void handle(const struct zgw_can_frame *f)
         break;
     /* ---- chassis bus: VCU drive-mode function ---- */
     case 0x230: /* VCU_Powertrain */
+        st.gear = d[0] & 7;
         st.ready = d[0] >> 3 & 1;
         st.soc = d[1] * 0.5;
         break;
@@ -172,7 +194,7 @@ static void *rx_thread(void *arg)
 /* One 100 ms step of the HVAC model + status transmission. */
 static void tick(void)
 {
-    struct zgw_can_frame f[2];
+    struct zgw_can_frame f[3];
     memset(f, 0, sizeof(f));
     double dt = TICK_MS / 1000.0;
 
@@ -211,6 +233,22 @@ static void tick(void)
     f[1].data[2] = (uint8_t)clampi(effective, 0, 63);
     f[1].data[3] = (uint8_t)(int8_t)st.bass;
     f[1].data[4] = (uint8_t)(int8_t)st.treble;
+
+    /* BCM: auto-lock above 15 km/h, unlock in P */
+    if (st.convenience & 1) {
+        if (speed_valid && st.speed_kmh > 15.0) {
+            st.doors_locked = 1;
+        } else if (st.gear == 0) {
+            st.doors_locked = 0;
+        }
+    }
+    f[2].id = 0x350; /* BCM_Status */
+    f[2].dlc = 8;
+    f[2].data[0] = (uint8_t)st.lights;
+    f[2].data[1] = (uint8_t)st.ambient;
+    f[2].data[2] = (uint8_t)st.convenience;
+    f[2].data[3] = (uint8_t)st.doors_locked;
+    f[2].data[4] = (uint8_t)st.dimmer;
 
     struct zgw_can_frame vcu;
     memset(&vcu, 0, sizeof(vcu));
@@ -261,7 +299,7 @@ int main(int argc, char **argv)
     pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd);
     pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd_chassis);
 
-    printf("zgw-comfort %s: HVAC + audio ECUs on vcan1, VCU drive mode on vcan0 (prio %d)\n",
+    printf("zgw-comfort %s: HVAC + audio + BCM on vcan1, VCU drive mode on vcan0 (prio %d)\n",
            ZGW_VERSION, prio);
     fflush(stdout);
 

@@ -115,6 +115,7 @@ data class VehicleState(
     val drive: Drive?,
     val vehicle: Vehicle?,
     val tpms: DoubleArray?, // FL, FR, RL, RR in bar
+    val body: Body?,
     val gw: Gateway?,
     val idsAlerts: Long?,
     val idsHmi: Long?,
@@ -128,6 +129,10 @@ data class VehicleState(
     data class Drive(val mode: Int, val result: Int, val count: Int)
     data class Vehicle(val gear: String, val ready: Boolean, val soc: Double, val rangeEv: Int,
                        val rangeFuel: Int)
+    /** BCM_Status: convenience settings held by the body controller on QNX. */
+    data class Body(val autoLights: Boolean, val drl: Boolean, val welcome: Boolean, val ambient: Int,
+                    val autoLock: Boolean, val mirrorFold: Boolean, val childLock: Boolean,
+                    val locked: Boolean, val dimmer: Int)
     data class Gateway(val safetyAvgUs: Double, val safetyMaxUs: Double, val miss: Long,
                        val quarantined: Int, val firewallDrops: Long)
     data class Bridge(val accepted: Long, val denied: Long, val rateLimited: Long,
@@ -142,6 +147,7 @@ data class VehicleState(
             val v = j.optJSONObject("vehicle")
             val t = j.optJSONArray("tpms")
             val i = j.optJSONObject("ids")
+            val bo = j.optJSONObject("body")
             val b = j.getJSONObject("bridge")
             return VehicleState(
                 speed = if (j.isNull("speed")) null else j.getDouble("speed"),
@@ -160,6 +166,11 @@ data class VehicleState(
                             it.getInt("range_ev"), it.getInt("range_fuel"))
                 },
                 tpms = t?.let { a -> DoubleArray(4) { a.getDouble(it) } },
+                body = bo?.let {
+                    Body(it.getInt("auto_lights") == 1, it.getInt("drl") == 1, it.getInt("welcome") == 1,
+                         it.getInt("ambient"), it.getInt("auto_lock") == 1, it.getInt("mirror_fold") == 1,
+                         it.getInt("child_lock") == 1, it.getInt("locked") == 1, it.getInt("dimmer"))
+                },
                 gw = g?.let {
                     Gateway(it.getDouble("safety_avg_us"), it.getDouble("safety_max_us"),
                             it.getLong("miss"), it.getInt("quarantined"), it.getLong("firewall_drops"))

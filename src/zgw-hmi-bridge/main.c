@@ -25,6 +25,8 @@
  *   HVAC [temp=16..30] [fan=0..7] [ac=0|1] [recirc=0|1] [mode=0..3]
  *   AUDIO [vol=0..40] [mute=0|1] [comp=0|1] [src=0..7] [bass=-10..10] [treble=-10..10]
  *   DRIVE mode=eco|comfort|sport         -> request; the VCU decides (STATE drive)
+ *   BODY [auto_lights=0|1] [drl=0|1] [welcome=0|1] [ambient=0..10]
+ *        [auto_lock=0|1] [mirror_fold=0|1] [child_lock=0|1] [dimmer=1..10]
  *   RAW <id>#<hex>                       -> only 310/330
  *   PING                                 -> PONG
  *   pushed: STATE {"speed":..,"hvac":{..},"audio":{..},"drive":{..},"gw":{..},"ids":{..},
@@ -74,14 +76,18 @@ static struct {
     uint64_t vcu_ts;
     double tyre_bar[4]; /* TPMS_Status 0x240 */
     uint64_t tpms_ts;
+    int body_lights, body_ambient, body_conv, doors_locked, dimmer; /* BCM_Status 0x350 */
+    uint64_t body_ts;
     /* current head-unit request (kept in sync with any other head unit, e.g.
      * the web dashboard, by watching 0x310/0x330 on the bus) */
     uint8_t hvac_req[2];
     uint8_t audio_req[4];
+    uint8_t body_req[4];
 } veh = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .hvac_req = {44, 3 | 1 << 4},  /* 22.0 C, fan 3, A/C on */
     .audio_req = {12 | 1 << 7, 1}, /* volume 12, speed comp, source 1 */
+    .body_req = {0x07, 6, 0x01, 8}, /* lights on auto, ambient 6, auto-lock, dimmer 8 */
 };
 
 static struct {
@@ -112,7 +118,7 @@ static pthread_mutex_t ids_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void client_send(struct client *c, const char *fmt, ...)
 {
-    char buf[2048];
+    char buf[2304];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
@@ -271,6 +277,47 @@ static void cmd_audio(struct client *c, char *args)
                 src, bass, treble);
 }
 
+/* Body settings (lighting, locks) for the BCM on the comfort bus. */
+static void cmd_body(struct client *c, char *args)
+{
+    pthread_mutex_lock(&veh.lock);
+    int al = veh.body_req[0] & 1, drl = veh.body_req[0] >> 1 & 1, wel = veh.body_req[0] >> 2 & 1;
+    int amb = veh.body_req[1];
+    int lock = veh.body_req[2] & 1, fold = veh.body_req[2] >> 1 & 1;
+    int child = veh.body_req[2] >> 2 & 1, dim = veh.body_req[3];
+    pthread_mutex_unlock(&veh.lock);
+
+    int err = 0;
+    char *save, *tok;
+    for (tok = strtok_r(args, " ", &save); tok != NULL; tok = strtok_r(NULL, " ", &save)) {
+        if (!kv_int(tok, "auto_lights", 0, 1, &al, &err) && !kv_int(tok, "drl", 0, 1, &drl, &err) &&
+            !kv_int(tok, "welcome", 0, 1, &wel, &err) &&
+            !kv_int(tok, "ambient", 0, 10, &amb, &err) &&
+            !kv_int(tok, "auto_lock", 0, 1, &lock, &err) &&
+            !kv_int(tok, "mirror_fold", 0, 1, &fold, &err) &&
+            !kv_int(tok, "child_lock", 0, 1, &child, &err) &&
+            !kv_int(tok, "dimmer", 1, 10, &dim, &err)) {
+            err = 1;
+        }
+        if (err) {
+            client_send(c, "ERR BODY bad argument '%s'", tok);
+            return;
+        }
+    }
+    uint8_t d[4] = {(uint8_t)(al | drl << 1 | wel << 2), (uint8_t)amb,
+                    (uint8_t)(lock | fold << 1 | child << 2), (uint8_t)dim};
+    pthread_mutex_lock(&veh.lock);
+    memcpy(veh.body_req, d, sizeof(d));
+    pthread_mutex_unlock(&veh.lock);
+    if (send_frame(0x360, d, 4) != 0) {
+        client_send(c, "ERR BODY bus write failed");
+        return;
+    }
+    client_send(c, "OK BODY auto_lights=%d drl=%d welcome=%d ambient=%d auto_lock=%d "
+                   "mirror_fold=%d child_lock=%d dimmer=%d", al, drl, wel, amb, lock, fold, child,
+                dim);
+}
+
 /* Drive mode is a powertrain function: the head unit may only *request* it.
  * The request (0x340) crosses to the chassis bus through the gateway's request
  * route, and the VCU accepts or refuses it - the answer comes back in STATE. */
@@ -391,6 +438,8 @@ static void handle_line(struct client *c, char *line)
         cmd_audio(c, args);
     } else if (strcmp(line, "DRIVE") == 0) {
         cmd_drive(c, args);
+    } else if (strcmp(line, "BODY") == 0) {
+        cmd_body(c, args);
     } else if (strcmp(line, "RAW") == 0) {
         cmd_raw(c, args);
     } else {
@@ -507,6 +556,17 @@ static void *bus_thread(void *arg)
                 veh.drive_count = d[1];
                 veh.drive_ts = now;
                 break;
+            case 0x350: /* BCM_Status */
+                veh.body_lights = d[0] & 7;
+                veh.body_ambient = d[1];
+                veh.body_conv = d[2] & 7;
+                veh.doors_locked = d[3] & 1;
+                veh.dimmer = d[4];
+                veh.body_ts = now;
+                break;
+            case 0x360:
+                memcpy(veh.body_req, d, sizeof(veh.body_req));
+                break;
             case 0x310: /* another head unit changed the request */
                 memcpy(veh.hvac_req, d, sizeof(veh.hvac_req));
                 break;
@@ -525,7 +585,7 @@ static void *bus_thread(void *arg)
 /* Build and push the STATE line to every client; called on the timer pulse. */
 static void push_state(void)
 {
-    char js[1700];
+    char js[1900];
     int n = 0;
     uint64_t now = zgw_now_ns();
 #define J(...) n += snprintf(js + n, n < (int)sizeof(js) ? sizeof(js) - (size_t)n : 0, __VA_ARGS__)
@@ -573,6 +633,16 @@ static void push_state(void)
     if (now - veh.tpms_ts < 1500 * ZGW_NS_PER_MS) {
         J("[%.2f,%.2f,%.2f,%.2f]", veh.tyre_bar[0], veh.tyre_bar[1], veh.tyre_bar[2],
           veh.tyre_bar[3]);
+    } else {
+        J("null");
+    }
+    J(",\"body\":");
+    if (now - veh.body_ts < 500 * ZGW_NS_PER_MS) {
+        J("{\"auto_lights\":%d,\"drl\":%d,\"welcome\":%d,\"ambient\":%d,\"auto_lock\":%d,"
+          "\"mirror_fold\":%d,\"child_lock\":%d,\"locked\":%d,\"dimmer\":%d}",
+          veh.body_lights & 1, veh.body_lights >> 1 & 1, veh.body_lights >> 2 & 1,
+          veh.body_ambient, veh.body_conv & 1, veh.body_conv >> 1 & 1, veh.body_conv >> 2 & 1,
+          veh.doors_locked, veh.dimmer);
     } else {
         J("null");
     }
