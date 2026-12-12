@@ -22,7 +22,7 @@ belongs to the safety side. `zgw-hmi-bridge` is that service on QNX: it is the
 | Raw allowlist | `RAW` frames are accepted only for the head-unit ids `0x310` and `0x330`. Any other id is denied, gets `DENY`, and is reported to the IDS. |
 | Rate limit | Token bucket per client: 10 commands/s, burst 20. Floods get `DENY RATE` and are reported. |
 | Input limits | Lines are capped at 256 bytes and at most 4 clients can connect. An over-long line closes the connection. |
-| Least privilege | The bridge opens only the comfort bus. It never sees the chassis bus. |
+| Least privilege | After start-up the bridge runs as uid 626 with 42 system abilities denied and locked. devc-vcan grants uid 626 the comfort bus only: opening the chassis bus fails with `EACCES`, even read-only. The bridge checks this at start-up and refuses to run otherwise. See [architecture](architecture.md#least-privilege). |
 | Defence in depth | Permissive mode (`-P`) turns the allowlist off. A forged brake frame then reaches vcan1, where the gateway firewall drops it and the IDS raises `FIREWALL`. |
 | Scheduling | FIFO 24 sits below the comfort path (25) and the safety path (60). A busy HMI can never delay brake traffic. |
 | Supervision | The bridge sends heartbeats to `zgw-watchdog` and is restarted if it crashes or hangs. |

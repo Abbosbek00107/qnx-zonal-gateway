@@ -56,7 +56,8 @@ int main(int argc, char **argv)
 
     int fd = zgw_vcan_open(bus, O_WRONLY);
     if (fd == -1) {
-        fprintf(stderr, "vcan%u: %s (is devc-vcan running?)\n", bus, strerror(errno));
+        fprintf(stderr, "vcan%u: %s%s\n", bus, strerror(errno),
+                errno == ENOENT ? " (is devc-vcan running?)" : "");
         return EXIT_FAILURE;
     }
 

@@ -1,0 +1,25 @@
+# vcan.acl - who may open which CAN bus. Enforced by devc-vcan on every open()
+# from the caller's effective uid (ConnectClientInfo), before any frame moves.
+#
+#   bus     0 = chassis (safety), 1 = comfort, 2 = rear zone
+#   uid     service identity, see src/common/include/zgw/privilege.h
+#   rights  r = read frames, w = send frames, rw = both
+#
+# Anything not listed is refused (EACCES) and logged. uid 0 (root: bench and
+# test tools over ssh, the "physical" bus access) is always allowed; no ZGW
+# service runs as root after start-up.
+#
+# bus  uid  rights  service
+0      621  rw      zgw-gateway      # reads chassis, forwards approved requests
+0      622  r       zgw-ids          # watches every bus
+0      623  rw      zgw-comfort      # hosts the simulated VCU, a chassis node
+0      624  r       zgw-cluster      # instrument cluster only listens
+0      625  r       zgw-telemetry
+1      621  rw      zgw-gateway
+1      622  r       zgw-ids
+1      623  rw      zgw-comfort
+1      625  r       zgw-telemetry
+1      626  rw      zgw-hmi-bridge   # Android's only door: comfort bus, nothing else
+2      621  w       zgw-gateway
+2      622  r       zgw-ids
+2      625  r       zgw-telemetry

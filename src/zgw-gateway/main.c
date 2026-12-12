@@ -39,6 +39,7 @@
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 
+#include "zgw/privilege.h"
 #include "zgw/can.h"
 #include "zgw/ipc.h"
 #include "zgw/routes.h"
@@ -545,6 +546,9 @@ int main(int argc, char **argv)
            gw.routes.count, gw.naive ? "NAIVE mode" : "prioritised",
            gw.naive ? 0 : gw.prio[0], gw.naive ? 0 : gw.prio[1]);
     fflush(stdout);
+    /* Set-up done (bus open, names and sockets bound): leave root for good. */
+    zgw_drop_root("zgw-gateway", ZGW_UID_GATEWAY);
+
     serve(att);
     return EXIT_SUCCESS;
 }

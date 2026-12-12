@@ -32,7 +32,11 @@ reviewers can verify the QNX connection quickly.
 | Sockets | `socket()`, `recv()`, `sendto()`, `accept()` (`-lsocket`) | `src/devc-vcan/udp_feed.c`, `src/zgw-telemetry/main.c`, `src/zgw-hmi-bridge/main.c`, `src/zgw-cluster/main.c` | Host replay in, dashboard telemetry out, Android head-unit TCP API, cluster display stream |
 | Sensor to IDS reporting | `MsgSend()` `ZGW_MSG_IDS_REPORT` | `src/zgw-hmi-bridge/main.c` → `report()`, `src/zgw-ids/main.c` → `serve()` | The head-unit bridge raises HMI alerts in the IDS, served at the bridge priority |
 | Crash-safe persistence | `open()`, `fsync()`, `rename()` | `src/zgw-cluster/main.c` → `odo_save()` | Odometer survives crashes, watchdog restarts and reboots (old or new value, never half-written) |
-| Least-privilege bus access | `open("/dev/vcan0", O_RDONLY)` | `src/zgw-cluster/main.c` → `main()` | The cluster can read the chassis bus but can never transmit on it |
+| Ability control | `procmgr_ability()` with `PROCMGR_ADN_ROOT/NONROOT`, `PROCMGR_AOP_DENY/ALLOW/LOCK/SUBRANGE` | `src/common/privilege.c` → `zgw_drop_root()` | Each service keeps priority 1..63, precise timers and pulses; 42 system abilities denied and locked in both domains |
+| Dropping root | `setgroups()`, `setgid()`, `setuid()` + fail-closed checks (`pathmgr_symlink()`, `ThreadCtl(_NTO_TCTL_IO)`) | `src/common/privilege.c` → `zgw_drop_root()`, called from every service's `main()` | Only the watchdog stays root; services run as uid 620-626 |
+| Client credentials in a resource manager | `connect_funcs.open`, `ConnectClientInfo()`, `iofunc_ocb_attach()` | `src/devc-vcan/main.c` → `vcan_open()`, `src/devc-vcan/acl.c` | Per-bus read/write policy by caller uid (`config/vcan.acl`); refusals logged |
+| Sandbox self-check | `open("/dev/vcan0")` must fail with `EACCES` | `src/zgw-hmi-bridge/main.c` → `main()` | Android's door refuses to run if it could reach the safety bus |
+| Least-privilege bus access | `open("/dev/vcan0", O_RDONLY)` + ACL `r` | `src/zgw-cluster/main.c` → `main()`, `config/vcan.acl` | The cluster can read the chassis bus but can never transmit on it |
 | QEMU system image | `mkqnximage --type=qemu` | `scripts/vm.sh` | Reproducible QNX 8.0 target |
 | Remote debugging | `pdebug`, `ntox86_64-gdb`, `target qnx` | `scripts/debug-server.sh`, `.vscode/launch.json` | Source-level debugging on the target |
 
@@ -43,4 +47,8 @@ pidin -p zgw-gateway -f aenhp     # thread names and priorities: rx-chassis 60f,
 pidin -p zgw-candump              # reader threads REPLY-blocked on devc-vcan
 ls /dev/name/local                # zgw-gateway  zgw-ids  zgw-watchdog
 zgw-ctl stats | alerts | services # message-passing clients
+pidin -F "%a %U %N"               # every service except the watchdog runs as uid 620-626
+on -u 626:626 zgw-cansend 0 100#FFFF000000000000   # as the HMI bridge: Permission denied
 ```
+
+From the host, `scripts/privcheck.sh` runs the same checks and prints the policy.

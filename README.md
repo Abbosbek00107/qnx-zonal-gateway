@@ -27,6 +27,12 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
   checks, rate, flood, timeout, unknown-id and firewall rules; attacked
   comfort-bound messages are quarantined in the gateway via QNX message passing,
   safety messages are never silently dropped.
+* **Least privilege, enforced by QNX** — only the watchdog stays root. Every
+  service drops to its own uid with `procmgr_ability()` (42 system abilities
+  denied and locked, priority capped at 63) and verifies it, failing closed. The
+  bus driver checks each `open()` against a per-bus policy by caller uid: the
+  Android bridge cannot even read the chassis bus
+  ([details](docs/architecture.md#least-privilege)).
 * **Self-healing** — a watchdog starts every service, receives heartbeat pulses
   and restarts crashed (≈ 0.25 s) or hung (≈ 0.8 s) services automatically.
 * **Comfort domain** — simulated HVAC and audio ECUs on the comfort bus, driven
@@ -122,6 +128,9 @@ cd /data/zgw/bin
 ./zgw-candump 2            # rear-zone bus: brake/steering frames forwarded by the gateway
 slay -s SIGSTOP zgw-gateway   # hang the gateway - the watchdog restarts it
 ```
+
+`scripts/privcheck.sh` (from the host) shows who runs as which uid, the bus policy,
+and a brake frame sent with the HMI bridge's identity being refused.
 
 Reproduce the measurements: `scripts/bench.sh` (latency, prioritised vs naive) and
 the attack scenarios in [docs/results.md](docs/results.md). Full environment setup:

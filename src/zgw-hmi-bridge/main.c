@@ -49,6 +49,7 @@
 #include <sys/neutrino.h>
 #include <sys/socket.h>
 
+#include "zgw/privilege.h"
 #include "zgw/can.h"
 #include "zgw/ipc.h"
 #include "zgw/util.h"
@@ -820,6 +821,19 @@ int main(int argc, char **argv)
 
     printf("zgw-hmi-bridge %s: head-unit gateway on TCP %d (prio %d, %s)\n", ZGW_VERSION, port,
            prio, permissive ? "PERMISSIVE" : "allowlist enforced");
+    fflush(stdout);
+
+    /* Set-up done (bus open, names and sockets bound): leave root for good. */
+    zgw_drop_root("zgw-hmi-bridge", ZGW_UID_HMI);
+
+    /* Sandbox self-check: Android's door must not reach the safety bus, not
+     * even read-only. If it can, something is wrong - refuse to run. */
+    int probe = zgw_vcan_open(ZGW_BUS_CHASSIS, O_RDONLY);
+    if (probe != -1) {
+        fprintf(stderr, "hmi-bridge: SANDBOX BROKEN - /dev/vcan0 is open to us, refusing to run\n");
+        return EXIT_FAILURE;
+    }
+    printf("hmi-bridge: sandbox check: open /dev/vcan0 -> %s (as designed)\n", strerror(errno));
     fflush(stdout);
 
     for (;;) {

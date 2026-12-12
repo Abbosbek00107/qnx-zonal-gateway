@@ -38,6 +38,7 @@
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 
+#include "zgw/privilege.h"
 #include "zgw/can.h"
 #include "zgw/ipc.h"
 #include "zgw/routes.h"
@@ -466,6 +467,9 @@ int main(int argc, char **argv)
     printf("zgw-ids %s: %u routes, quarantine policy '%s', flood limit %u fps\n", ZGW_VERSION,
            ids.routes.count, pol[ids.policy], ids.flood_fps);
     fflush(stdout);
+    /* Set-up done (bus open, names and sockets bound): leave root for good. */
+    zgw_drop_root("zgw-ids", ZGW_UID_IDS);
+
     serve(att);
     return EXIT_SUCCESS;
 }

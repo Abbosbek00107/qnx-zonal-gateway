@@ -53,6 +53,7 @@
 #include <unistd.h>
 #include <sys/neutrino.h>
 
+#include "zgw/privilege.h"
 #include "zgw/can.h"
 #include "zgw/ipc.h"
 #include "zgw/util.h"
@@ -356,6 +357,9 @@ int main(int argc, char **argv)
     struct zgw_heartbeat hb;
     zgw_heartbeat_init(&hb);
     struct _pulse pulse;
+    /* Set-up done (bus open, names and sockets bound): leave root for good. */
+    zgw_drop_root("zgw-comfort", ZGW_UID_COMFORT);
+
     for (;;) {
         if (MsgReceivePulse(chid, &pulse, sizeof(pulse), NULL) == -1) {
             if (errno == EINTR) {

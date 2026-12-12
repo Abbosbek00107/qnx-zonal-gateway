@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "zgw/privilege.h"
 #include "zgw/can.h"
 #include "zgw/ipc.h"
 #include "zgw/util.h"
@@ -489,6 +490,9 @@ int main(int argc, char **argv)
     static struct jbuf j;
     uint64_t last = zgw_now_ns();
     struct _pulse pulse;
+    /* Set-up done (bus open, names and sockets bound): leave root for good. */
+    zgw_drop_root("zgw-cluster", ZGW_UID_CLUSTER);
+
     for (;;) {
         if (MsgReceivePulse(chid, &pulse, sizeof(pulse), NULL) == -1 ||
             pulse.code != ZGW_PULSE_TICK) {

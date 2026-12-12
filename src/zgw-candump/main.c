@@ -33,7 +33,8 @@ static void *dump_bus(void *arg)
     unsigned bus = (unsigned)(uintptr_t)arg;
     int fd = zgw_vcan_open(bus, O_RDONLY);
     if (fd == -1) {
-        fprintf(stderr, "vcan%u: %s (is devc-vcan running?)\n", bus, strerror(errno));
+        fprintf(stderr, "vcan%u: %s%s\n", bus, strerror(errno),
+                errno == ENOENT ? " (is devc-vcan running?)" : "");
         exit(EXIT_FAILURE);
     }
 

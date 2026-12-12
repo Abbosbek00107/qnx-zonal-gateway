@@ -107,6 +107,50 @@ Safety ids are **reported, never silently dropped**: a false positive that remov
 brake data from the rear zone would be more dangerous than the attack. The policy is
 configurable (`zgw-ids -q comfort|all|none`).
 
+## Least privilege
+
+The watchdog (the supervisor) is the only ZGW process that stays root. Every service
+does its privileged start-up work as root, then calls `zgw_drop_root()`
+(`src/common/privilege.c`) before it handles a single frame:
+
+1. **`procmgr_ability()`**: keep only SCHED_FIFO priorities **1..63** (subrange),
+   high-resolution timers and pulses to other users' processes (the heartbeat).
+   Deny **42** system-level abilities (path space, physical memory, I/O ports,
+   interrupts, spawn/fork, setuid, reboot, clock, tracing, other processes'
+   memory and abilities, mounting, security policy) in *both* the root and the
+   non-root domain, and **lock** them.
+2. **`setgroups()` / `setgid()` / `setuid()`** to the service's own uid (620-626, see
+   `zgw/privilege.h`). Real, effective and saved ids change, so there is no way back.
+3. **Verify, fail closed.** `setuid(0)`, claiming path space and I/O privilege must all
+   be refused. If anything succeeds, the service exits instead of running with more
+   rights than planned.
+
+**Which bus a service may use** is decided by the bus driver itself. The nodes are
+mode `0600 root`. devc-vcan has its own `open` handler: it asks the kernel who the
+client is (`ConnectClientInfo()` → effective uid) and checks `config/vcan.acl`:
+
+| | chassis `vcan0` | comfort `vcan1` | rear `vcan2` |
+|---|---|---|---|
+| zgw-gateway (621) | rw | rw | w |
+| zgw-ids (622) | r | r | r |
+| zgw-comfort (623) | rw (hosts the simulated VCU) | rw | - |
+| zgw-cluster (624) | r | - | - |
+| zgw-telemetry (625) | r | r | r |
+| **zgw-hmi-bridge (626)** | **-** | rw | - |
+
+Anything not listed is refused with `EACCES` and written to the devc-vcan log. So even
+a fully compromised `zgw-hmi-bridge`, the only process Android can talk to, cannot open
+the chassis bus, not even to listen. The bridge checks this itself at start-up and
+refuses to run if it can. `scripts/privcheck.sh` shows all of it on the running target.
+
+Two things QNX 8.0 taught us, verified on the target:
+
+* `procmgr_ability()` accepts a request to re-allow a **locked** ability and returns
+  `EOK`, but nothing changes. So our verification tests the effect, not the return code.
+* `MsgSend()` to another user's server needs no ability, but `MsgSendPulse()` does
+  (`PROCMGR_AID_CONNECTION`). Without it the watchdog never receives a heartbeat and
+  restarts every service every 2 s.
+
 ## Fault containment
 
 Every service is a separate process with its own address space; communication is only

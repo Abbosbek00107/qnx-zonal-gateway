@@ -26,4 +26,7 @@ zgw_scp "${files[@]}" "root@$ip:$stage/"
 zgw_ssh "cd $stage && for f in ${names[*]}; do mv -f \$f $ZGW_TARGET_DIR/bin/\$f; done; mkdir -p $ZGW_TARGET_DIR/etc"
 # Configuration (routing table, ...) goes to /data/zgw/etc.
 zgw_scp "$ZGW_ROOT"/config/* "root@$ip:$ZGW_TARGET_DIR/etc/"
+# The services drop root after start-up (src/common/privilege.c). The cluster
+# (uid 624) keeps its odometer in var/, so that directory is its own.
+zgw_ssh "mkdir -p $ZGW_TARGET_DIR/var && chown -R 624:624 $ZGW_TARGET_DIR/var"
 echo "deployed ${#files[@]} file(s) to $ip:$ZGW_TARGET_DIR/bin"

@@ -4,7 +4,8 @@
  * Serves /dev/vcan0 .. /dev/vcanN-1.  Each path is one CAN bus.  Applications
  * use plain POSIX calls; see zgw/can.h for the frame format.
  *
- *   open()   -> a new "node" on the bus with its own read position
+ *   open()   -> checked against config/vcan.acl with the caller's uid, then
+ *               a new "node" on the bus with its own read position
  *   write()  -> frames are timestamped and broadcast to every other node
  *   read()   -> returns buffered frames, or BLOCKS until a frame arrives
  *   devctl() -> statistics, flush
@@ -27,7 +28,15 @@
  *   iofunc_read_verify(), iofunc_write_verify(), resmgr_msgget(),
  *   MsgReply()/MsgReplyv()/MsgError(), _RESMGR_NOREPLY, io_unblock, io_devctl
  *
- * Usage:  devc-vcan [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio]
+ * Access control
+ * --------------
+ * The bus nodes are mode 0600 root, and our own open handler (vcan_open)
+ * decides: it asks the kernel who the client is (ConnectClientInfo -> euid)
+ * and looks up which rights that service holds on this bus. A compromised
+ * zgw-hmi-bridge (Android's door) cannot even open the chassis bus: EACCES,
+ * logged here. After attaching, devc-vcan itself drops root (zgw_drop_root).
+ *
+ * Usage:  devc-vcan [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-a acl]
  *
  * SPDX-License-Identifier: MIT
  */
@@ -52,6 +61,7 @@ struct vcan_ocb;
 #include <sys/resmgr.h>
 
 #include "zgw/can.h"
+#include "zgw/privilege.h"
 #include "zgw/zgw.h"
 #include "vcan.h"
 
@@ -70,6 +80,7 @@ struct vcan_bus {
     uint64_t head;              /* sequence number of the next frame to store    */
     struct vcan_ocb *ocbs;      /* every open file descriptor on this bus        */
     struct zgw_vcan_stats stats;
+    unsigned denied; /* open() refused by the ACL */
 };
 
 /* One OCB per open(): this node's view of the bus. */
@@ -371,32 +382,69 @@ static int vcan_io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, struct vcan_o
 }
 
 /* ===========================================================================
+ *  open(): access control
+ * =========================================================================== */
+
+static int vcan_open(resmgr_context_t *ctp, io_open_t *msg, struct vcan_bus *bus, void *extra)
+{
+    (void)extra;
+    struct _client_info info;
+    if (ConnectClientInfo(ctp->info.scoid, &info, 0) == -1) {
+        return errno;
+    }
+    uid_t uid = info.cred.euid;
+    unsigned want = msg->connect.ioflag & (_IO_FLAG_RD | _IO_FLAG_WR);
+    unsigned have = vcan_acl_rights(bus->index, uid);
+    if ((want & ~have) != 0) {
+        static const char *const how[] = {"-", "r", "w", "rw"};
+        pthread_mutex_lock(&vcan_lock);
+        unsigned n = ++bus->denied;
+        pthread_mutex_unlock(&vcan_lock);
+        fprintf(stderr,
+                "devc-vcan: DENIED /dev/vcan%u open(%s) by pid %d uid %d (%s): policy allows "
+                "'%s' (%u refused on this bus)\n",
+                bus->index, how[want], (int)info.pid, (int)uid, vcan_acl_who(uid), how[have], n);
+        return EACCES;
+    }
+    /* Allowed: attach the OCB directly. The mode bits (0600 root) are not
+     * consulted for non-root clients; the ACL above is the only gate. */
+    iofunc_attr_lock(&bus->attr);
+    int status = iofunc_ocb_attach(ctp, msg, NULL, &bus->attr, NULL);
+    iofunc_attr_unlock(&bus->attr);
+    return status;
+}
+
+/* ===========================================================================
  *  Start-up
  * =========================================================================== */
 
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio]\n"
+            "usage: %s [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-a acl]\n"
             "  -n  number of buses /dev/vcan0..N-1 (1-%d, default %d)\n"
             "  -r  frames buffered per bus, power of two (default %d)\n"
             "  -u  UDP port for the host replay feed (default %d, 0 = off)\n"
-            "  -p  SCHED_FIFO priority of the UDP ingress thread (default 0 = inherit)\n",
-            prog, ZGW_VCAN_MAX_BUSES, VCAN_DEFAULT_BUSES, VCAN_DEFAULT_RING, ZGW_WIRE_PORT);
+            "  -p  SCHED_FIFO priority of the UDP ingress thread (default 0 = inherit)\n"
+            "  -a  access control list (default %s)\n",
+            prog, ZGW_VCAN_MAX_BUSES, VCAN_DEFAULT_BUSES, VCAN_DEFAULT_RING, ZGW_WIRE_PORT,
+            VCAN_ACL_DEFAULT);
 }
 
 int main(int argc, char **argv)
 {
     int udp_port = ZGW_WIRE_PORT;
     int udp_prio = 0;
+    const char *acl_path = VCAN_ACL_DEFAULT;
     int opt;
 
-    while ((opt = getopt(argc, argv, "n:r:u:p:h")) != -1) {
+    while ((opt = getopt(argc, argv, "n:r:u:p:a:h")) != -1) {
         switch (opt) {
         case 'n': bus_count = (unsigned)atoi(optarg); break;
         case 'r': ring_size = (uint32_t)strtoul(optarg, NULL, 0); break;
         case 'u': udp_port = atoi(optarg); break;
         case 'p': udp_prio = atoi(optarg); break;
+        case 'a': acl_path = optarg; break;
         default: usage(argv[0]); return opt == 'h' ? EXIT_SUCCESS : EXIT_FAILURE;
         }
     }
@@ -404,6 +452,10 @@ int main(int argc, char **argv)
         (ring_size & (ring_size - 1)) != 0 || udp_port < 0 || udp_port > 65535) {
         usage(argv[0]);
         return EXIT_FAILURE;
+    }
+    int acl_entries = vcan_acl_load(acl_path);
+    if (acl_entries < 0) {
+        return EXIT_FAILURE; /* no policy, no bus */
     }
 
     /* 1. Channel + dispatch structure. */
@@ -421,6 +473,7 @@ int main(int argc, char **argv)
     io_funcs.unblock = vcan_io_unblock;
     io_funcs.close_ocb = vcan_io_close_ocb;
     io_funcs.devctl = vcan_io_devctl;
+    connect_funcs.open = vcan_open;
 
     resmgr_attr_t rattr;
     memset(&rattr, 0, sizeof(rattr));
@@ -437,7 +490,7 @@ int main(int argc, char **argv)
             perror("calloc");
             return EXIT_FAILURE;
         }
-        iofunc_attr_init(&bus->attr, S_IFCHR | 0666, NULL, NULL);
+        iofunc_attr_init(&bus->attr, S_IFCHR | 0600, NULL, NULL);
         bus->attr.mount = &vcan_mount; /* -> our OCB allocator */
 
         char path[32];
@@ -461,9 +514,11 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    printf("devc-vcan %s: %u bus(es) /dev/vcan0..%u, ring %u frames, udp %d\n",
-           ZGW_VERSION, bus_count, bus_count - 1, ring_size, udp_port);
-    fflush(stdout);
+    printf("devc-vcan %s: %u bus(es) /dev/vcan0..%u, ring %u frames, udp %d, acl %s (%d rules)\n",
+           ZGW_VERSION, bus_count, bus_count - 1, ring_size, udp_port, acl_path, acl_entries);
+
+    /* Path names attached, socket bound: root is no longer needed. */
+    zgw_drop_root("devc-vcan", ZGW_UID_VCAN);
 
     /* 5. Message loop. */
     for (;;) {
