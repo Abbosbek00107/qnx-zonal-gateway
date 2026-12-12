@@ -57,6 +57,7 @@ class Vehicle:
         self.fuel = 68.0
         self.soc = 70.0
         self.power = 0.0  # motor kW, negative = regenerative braking
+        self.engine_charging = False  # hybrid: engine recharges a low battery
         self.tyre_temp = 18.0
         self.pressure = dict(TYRE_BAR)
         self.leak = leak  # wheel with a slow puncture (cluster warning demo)
@@ -89,6 +90,15 @@ class Vehicle:
         target_kw = self.throttle * 0.9 if self.brake < 2 else -min(60.0, self.brake * 0.8) * (self.speed > 5)
         self.power += (target_kw - self.power) * min(1.0, dt * 3)
         self.soc = min(100.0, max(5.0, self.soc - self.power * dt / 3600 / BATTERY_KWH * 100))
+        # plug-in hybrid, charge-sustaining: below 25 % the engine charges the
+        # battery back to 60 % (hysteresis), burning a little more fuel
+        if self.soc < 25.0:
+            self.engine_charging = True
+        elif self.soc > 60.0:
+            self.engine_charging = False
+        if self.engine_charging:
+            self.soc = min(100.0, self.soc + 40.0 * dt / 3600 / BATTERY_KWH * 100)
+            self.fuel = max(5.0, self.fuel - dt * 0.004)
         # tyres warm up with speed; pressure follows temperature
         self.tyre_temp += (18 + self.speed * 0.15 - self.tyre_temp) * dt / 60
         for w in WHEELS:
