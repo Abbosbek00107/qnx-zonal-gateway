@@ -42,8 +42,9 @@ import kotlin.math.sqrt
  *
  * What QNX reports drives the model: the daytime running lights follow the
  * BCM, and the sill light and the floor glow take the drive-mode colour.
- * Details: door and tailgate shut lines and handles, bonnet lines, charge
- * port flap, plates, grille, shoulder crease.  Frames are drawn only when
+ * Details: closed wheel wells, door and tailgate shut lines and handles,
+ * bonnet lines, plates, grille, shoulder crease, and - it is a plug-in hybrid -
+ * a charge port flap on the left and a fuel filler cap on the right.  Frames are drawn only when
  * something changes.  Drag to turn the car; it settles back after a
  * few seconds.  If OpenGL ES is not available the flat drawing is used instead.
  */
@@ -131,7 +132,7 @@ class Car3DView(ctx: Context) : FrameLayout(ctx) {
         const val FRONT_AXLE = 1.35f
         const val REAR_AXLE = -1.45f
         const val WHEEL_R = 0.36f
-        const val TRACK_HALF = 0.80f
+        const val TRACK_HALF = 0.77f
     }
 }
 
@@ -243,11 +244,11 @@ private object Model {
 
     private fun halfWidth(x: Float): Float {
         val xn = min(abs(x) / LEN_HALF, 1f)
-        val pe = if (x > 0) 4.0f else 4.5f                       // rounder nose than tail
-        var w = 0.94f * (1 - xn.pow(pe)).coerceAtLeast(0f).pow(1 / pe)
-        w *= 1 - 0.05f * smooth(1.2f, 2.3f, x)                  // slimmer nose
+        // bumper corners wrap round to nearly full width, so the tyres hide behind them
+        val pe = 8f
+        var w = 0.945f * (1 - xn.pow(pe)).coerceAtLeast(0f).pow(1 / pe)
         for (a in floatArrayOf(Car3DView.FRONT_AXLE, Car3DView.REAR_AXLE)) {
-            w *= 1 + 0.07f * kotlin.math.exp(-((x - a) / 0.60f).pow(2))   // flared wheel arches
+            w *= 1 + 0.03f * kotlin.math.exp(-((x - a) / 0.85f).pow(2))   // soft wheel-arch shoulders
         }
         return w
     }
@@ -307,17 +308,24 @@ private object Model {
         return m
     }
 
-    /** Wheel-arch liner, so the arch never shows the inside of the body. */
+    /** Wheel well on each side: a liner over the wheel and a closed back wall, so
+     *  the arch never shows the inside of the body or the wheel on the other side. */
     private fun liner(m: Mesh, ax: Float) {
-        val base = m.count
+        val dark = floatArrayOf(0.015f, 0.015f, 0.018f)
         val seg = 40
         val r = ARCH_R - 0.01f
-        for (j in 0..seg) {
-            val t = PI.toFloat() * j / seg
-            for (y in floatArrayOf(-0.86f, 0.86f))
-                m.vert(ax + r * cos(t), y, ARCH_Z + r * sin(t), floatArrayOf(0.015f, 0.015f, 0.018f), 0.05f, EM_NONE)
+        for (s in floatArrayOf(1f, -1f)) {
+            val base = m.count
+            for (j in 0..seg) {
+                val t = PI.toFloat() * j / seg
+                for (y in floatArrayOf(0.50f, 0.95f))
+                    m.vert(ax + r * cos(t), s * y, ARCH_Z - 0.06f + (r + 0.06f) * sin(t), dark, 0.05f, EM_NONE)
+            }
+            for (j in 0 until seg) m.quad(base + 2 * j, base + 2 * j + 1, base + 2 * j + 3, base + 2 * j + 2)
+            // back wall: half disc at the inner edge of the well
+            val c = m.vert(ax, s * 0.50f, ARCH_Z - 0.06f, dark, 0.05f, EM_NONE)
+            for (j in 0 until seg) m.tri(c, base + 2 * j, base + 2 * j + 2)
         }
-        for (j in 0 until seg) m.quad(base + 2 * j, base + 2 * j + 1, base + 2 * j + 3, base + 2 * j + 2)
     }
 
     /** Door mirror: a flattened ellipsoid on a short arm. */
@@ -739,9 +747,14 @@ private class CarRenderer : TextureView.SurfaceTextureListener {
                     float sh = belt - 0.13;                                                       // shoulder crease
                     if (x > -2.0 && x < 1.95 && z > sh && z < sh + 0.010) col = paint * 1.9;
                     else if (x > -2.0 && x < 1.95 && z > sh - 0.016 && z <= sh) col = paint * 0.55;
-                    if (p.y > 0.0 && abs(x + 1.62) < 0.085 && abs(z - 0.86) < 0.06) {             // charge port flap
-                        bool rim = abs(x + 1.62) > 0.078 || abs(z - 0.86) > 0.053;
+                    // hybrid: charge port flap on the left, fuel filler cap on the right
+                    if (p.y > 0.0 && abs(x + 1.66) < 0.085 && abs(z - 0.93) < 0.06) {
+                        bool rim = abs(x + 1.66) > 0.077 || abs(z - 0.93) > 0.052;
                         if (rim) col = paint * 0.3;
+                    }
+                    if (p.y < 0.0) {
+                        float fr = length(vec2(x + 1.66, z - 0.93));
+                        if (fr < 0.075 && fr > 0.066) col = paint * 0.3;
                     }
                     if (z > 0.86 && z < 0.885 && (abs(x - 0.10) < 0.09 || abs(x + 0.95) < 0.09)) // door handles
                         { col = vec3(0.6, 0.62, 0.65); refl = 0.9; }
