@@ -23,7 +23,7 @@ import android.widget.TextView
 // =================================================================================
 
 class HomePage(host: Host) : Page(host) {
-    private val hero = HeroCarView(ctx)
+    private val hero = Car3DView(ctx)
     private val mini = CarTopView(ctx).apply { compact = true }
     private val gearText = ctx.label("-", 56f, bold = true)
     private val readyText = ctx.label("", 13f, Pal.good, bold = true).apply { letterSpacing = 0.16f }
@@ -141,6 +141,7 @@ class HomePage(host: Host) : Page(host) {
         val accent = ModeColor.of(mode ?: 1)
         hero.tpms = s.tpms
         hero.accent = accent
+        hero.drl = s.body?.drl ?: true
         mini.tpms = s.tpms
         mini.accent = accent
         val v = s.vehicle
