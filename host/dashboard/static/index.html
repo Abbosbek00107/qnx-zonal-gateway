@@ -74,6 +74,8 @@
         <button data-post="/api/cabin" data-body='{"toggle":"Tailgate"}'>Tailgate</button>
         <button data-post="/api/cabin" data-body='{"toggle":"driver_belt"}'>Driver belt</button>
         <button data-post="/api/cabin" data-body='{"toggle":"passenger"}'>Passenger, no belt</button>
+        <button data-post="/api/cabin" data-body='{"toggle":"parked"}'>Park &amp; walk away</button>
+        <button class="danger" data-post="/api/cabin" data-body='{"toggle":"crash"}'>Crash</button>
       </div>
     </div>
     <div class="group">
@@ -108,6 +110,7 @@
         <button class="danger" data-attack="hu-brake">Head unit &rarr; brake</button>
         <button class="danger" data-attack="hmi-raw-brake">Android HMI &rarr; brake</button>
         <button class="danger" data-attack="hmi-flood">Android HMI flood</button>
+        <button class="danger" data-attack="fake-crash">Fake crash &rarr; unlock</button>
       </div>
     </div>
     <ul id="events" class="events"></ul>

@@ -3,7 +3,8 @@
 
 const $ = (id) => document.getElementById(id);
 const SEVERITY = { E2E: "critical", RATE: "critical", FIREWALL: "critical", FLOOD: "serious",
-                   UNKNOWN_ID: "warning", TIMEOUT: "warning", HMI: "critical" };
+                   UNKNOWN_ID: "warning", TIMEOUT: "warning", HMI: "critical",
+                   PLAUSIBILITY: "critical" };
 const css = getComputedStyle(document.documentElement);
 const COLOR = { safety: css.getPropertyValue("--safety").trim(), comfort: css.getPropertyValue("--comfort").trim(),
                 text2: css.getPropertyValue("--text-2").trim(), border: css.getPropertyValue("--border").trim() };

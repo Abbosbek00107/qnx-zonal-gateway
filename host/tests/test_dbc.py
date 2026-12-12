@@ -11,7 +11,7 @@ from zgw.wire import Frame, encode, parse_candump_line  # noqa: E402
 
 def test_roundtrip_all_messages():
     db = Database(DBC_PATH)
-    assert len(db.messages) == 18
+    assert len(db.messages) == 19
     for msg in db.messages.values():
         values = {n: (s.minimum + s.maximum) / 2 for n, s in msg.signals.items()}
         decoded = msg.decode(msg.encode(values))

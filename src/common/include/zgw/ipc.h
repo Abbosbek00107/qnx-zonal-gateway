@@ -91,8 +91,10 @@ enum zgw_alert_type {
     ZGW_ALERT_TIMEOUT,        /* periodic message stopped (ECU silenced)     */
     ZGW_ALERT_FIREWALL,       /* comfort node used a safety-domain id        */
     ZGW_ALERT_HMI,            /* head unit (Android) sent a forbidden command */
+    ZGW_ALERT_PLAUSIBILITY,   /* receiver rejected a signal that contradicts
+                                 the vehicle state (e.g. crash while parked) */
 };
-#define ZGW_ALERT_LAST ZGW_ALERT_HMI
+#define ZGW_ALERT_LAST ZGW_ALERT_PLAUSIBILITY
 
 enum zgw_alert_action {
     ZGW_ACTION_LOG = 0,
@@ -136,7 +138,7 @@ struct zgw_alerts_reply {
 struct zgw_ids_stats {
     uint64_t frames_inspected;
     uint64_t alerts_total;
-    uint64_t alerts_by_type[8];
+    uint64_t alerts_by_type[12]; /* index = enum zgw_alert_type, room to grow */
     uint32_t bus_load_fps[ZGW_VCAN_MAX_BUSES]; /* frames per second, last window */
     uint32_t learning;                          /* 1 while learning baseline     */
     uint32_t reserved;
@@ -145,7 +147,8 @@ struct zgw_ids_stats {
 static inline const char *zgw_alert_name(unsigned t)
 {
     static const char *const names[] = {"?",     "UNKNOWN_ID", "RATE",    "E2E",
-                                        "FLOOD", "TIMEOUT",    "FIREWALL", "HMI"};
+                                        "FLOOD", "TIMEOUT",    "FIREWALL", "HMI",
+                                        "PLAUSIBILITY"};
     return t < sizeof(names) / sizeof(names[0]) ? names[t] : "?";
 }
 

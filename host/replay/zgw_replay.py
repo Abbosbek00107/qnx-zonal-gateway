@@ -17,6 +17,11 @@ the battery (EngineCharging). Cabin: the driver opens the door, gets in and
 buckles up before the first drive; the dashboard can then open a door or
 unbuckle a belt at any time (SIM_CONTROL file, read twice a second).
 
+Two more dashboard scenarios: "parked" (stop, P, READY off, the driver gets
+out and walks away) and "crash" (the airbag unit reports a frontal crash and
+the car comes to a stop). Leaving either one restarts the getting-in sequence
+(a key cycle), which is also what clears a crash in the body controller.
+
 Private logs: keep them in data/private/ (gitignored). Never commit OEM data.
 """
 from __future__ import annotations
@@ -70,16 +75,25 @@ class Vehicle:
         self.leak = leak  # wheel with a slow puncture (cluster warning demo)
         self.hybrid_mode = 0  # 0 EV, 1 Hybrid, 2 EngineCharging
         # cabin, as asked for by the dashboard (see apply_control)
-        self.control = {"doors": [], "driver_belt": True, "passenger": False}
+        self.control = {"doors": [], "driver_belt": True, "passenger": False,
+                        "parked": False, "crash": False}
         self.control_mtime = 0.0
+        self.t0 = 0.0  # start of the current getting-in sequence (key cycle)
+        self.park_t: float | None = None  # when the parked car came to a stop
 
     def step(self, dt: float) -> None:
         self.t += dt
-        tc = self.t % CYCLE[-1][0]
+        tc = max(0.0, self.t - self.t0 - 3.0) % CYCLE[-1][0]
         target, brake, steer = next((s, b, st) for end, s, b, st in CYCLE if tc < end)
         if steer == 8:  # gentle lane-keeping weave while cruising
             steer = 8 * math.sin(2 * math.pi * tc / 6)
-        if self.gear_lever != 3:  # getting in: foot on the brake until D is selected
+        if self.control["crash"]:  # impact: hard stop, then stand still
+            target, brake, steer = 0, 150 if self.speed > 0.5 else 30, 0
+        elif self.control["parked"]:
+            target, brake, steer = 0, 80, 0
+            if self.speed < 0.5 and self.park_t is None:
+                self.park_t = self.t
+        elif self.gear_lever != 3:  # getting in: foot on the brake until D is selected
             target, brake, steer = 0, 30, 0
 
         if brake > 0:
@@ -129,19 +143,30 @@ class Vehicle:
             mtime = SIM_CONTROL.stat().st_mtime
             if mtime != self.control_mtime:
                 self.control_mtime = mtime
+                before = dict(self.control)
                 self.control.update(json.loads(SIM_CONTROL.read_text()))
+                # leaving "parked" or "crash" = key cycle: get in and start again
+                if (before["parked"] and not self.control["parked"]) or \
+                        (before["crash"] and not self.control["crash"]):
+                    self.t0, self.park_t = self.t, None
         except (OSError, ValueError):
             pass
 
+    def since_stop(self) -> float | None:
+        """Seconds since the parked car stopped, None if not parked."""
+        return self.t - self.park_t if self.control["parked"] and self.park_t is not None else None
+
     def cabin(self) -> tuple[dict[str, int], dict[str, int]]:
         """Door and seat-belt switches. Getting in: driver door open for the
-        first 2 s, belt buckled at 2.5 s, drive (gear D) from 3 s."""
+        first 2 s, belt buckled at 2.5 s, drive (gear D) from 3 s. Getting
+        out (parked): belt off after 1 s, driver door open from 1.5 to 3.5 s."""
         doors = {w: int(w in self.control["doors"]) for w in WHEELS}
         doors["Tailgate"] = int("Tailgate" in self.control["doors"])
         belt = self.control["driver_belt"]
-        if self.t < 2.0:
+        s, out = self.t - self.t0, self.since_stop()
+        if s < 2.0 or (out is not None and 1.5 <= out < 3.5):
             doors["FL"] = 1
-        if self.t < 2.5:
+        if s < 2.5 or (out is not None and out >= 1.0):
             belt = False
         passenger = self.control["passenger"]  # occupied but not buckled
         return ({f"Door{k}" if k in WHEELS else k: v for k, v in doors.items()},
@@ -149,12 +174,13 @@ class Vehicle:
 
     @property
     def gear_lever(self) -> int:
-        """0 P, 1 R, 2 N, 3 D: parked for the first 3 s, then drive."""
-        return 0 if self.t < 3.0 else 3
+        """0 P, 1 R, 2 N, 3 D: P for the first 3 s of a key cycle and when parked."""
+        return 0 if self.t - self.t0 < 3.0 or self.since_stop() is not None else 3
 
     @property
     def ready(self) -> int:
-        return 1 if self.t >= 1.0 else 0
+        out = self.since_stop()
+        return 0 if self.t - self.t0 < 1.0 or (out is not None and out >= 1.0) else 1
 
     @property
     def gear(self) -> int:
@@ -193,6 +219,8 @@ class Vehicle:
                 "MotorPower": self.power, "HybridMode": self.hybrid_mode,
             },
             "SRS_Status": srs,
+            "SRS_Crash": {"CrashDetected": int(self.control["crash"]),
+                          "CrashType": 1 if self.control["crash"] else 0},
             "ZCU_DoorStatus": doors,
             "TPMS_Status": {
                 **{f"Pressure{w}": self.pressure[w] for w in WHEELS},

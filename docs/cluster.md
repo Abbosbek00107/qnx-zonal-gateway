@@ -28,6 +28,7 @@ no vehicle logic.
 | Seat-belt reminder | From `SRS_Status` (0x250), in the spirit of Euro NCAP. With READY on, an unbuckled driver, or an occupied passenger seat without a belt, lights the lamp. From 25 km/h the lamp flashes and a chime sounds; after 30 s the chime gets faster. Once triggered it stays on until the belt is buckled, even if the car slows down. No SRS data counts as unbuckled (fail-safe). |
 | Door ajar | From `ZCU_DoorStatus` (0x260), sent by the front zone controller. An open door or tailgate swings open on the car outline. Standing still it is an amber notice. From 5 km/h, or with no trusted speed, it is a critical warning with a fast chime. |
 | Chime | `zgw-cluster` sends only the chime level (off, slow, fast). The page plays it after one click, because browsers block sound until the user interacts. |
+| Post-crash | The cluster also listens (read-only) to the comfort bus for `BCM_Status`. It shows what the body controller actually did: the critical banner "CRASH · doors unlocked · hazard lights on · audio muted · BCM responded in N ms · emergency call", the flashing hazard lamp, and the lock lamp. The chime is muted for the emergency call. |
 | Hybrid state | `HybridMode` in `VCU_Powertrain`: **EV** (electric only), **Hybrid** (the engine helps at high power) or **Charging** (below 25 % the engine recharges the battery to 60 %). |
 | Trip computer | Drive time, distance, average speed and energy (kWh/100 km, regeneration counted negative). These are integrated from the trusted speed only. A new trip starts when READY comes on. Energy is shown after the first kilometre, because shorter distances give meaningless figures. |
 | Crash-safe odometer | The odometer is persisted every 100 m or 10 s with `write` + `fsync` + `rename` (atomic), so the file holds the old or the new value, never a half-written one. It survives a crash, a watchdog restart or a reboot. |
@@ -36,22 +37,26 @@ no vehicle logic.
 
 ## New CAN messages
 
-These are defined in `data/dbc/zgw_demo.dbc` and `config/routes.conf`. They
-stay on the chassis bus (`dst -`), so the gateway does not forward them.
+These are defined in `data/dbc/zgw_demo.dbc` and `config/routes.conf`.
 
 | Id | Name | Period | Signals |
 |---|---|---|---|
 | `0x230` | `VCU_Powertrain` | 100 ms | gear lever P/R/N/D, READY, battery SOC, EV range, fuel range, motor power (kW, negative = regeneration), hybrid mode (EV / Hybrid / EngineCharging) |
 | `0x240` | `TPMS_Status` | 500 ms | pressure and temperature of all four tyres |
 | `0x250` | `SRS_Status` | 100 ms | driver belt, passenger belt, passenger seat occupied (airbag unit) |
-| `0x260` | `ZCU_DoorStatus` | 100 ms | four doors and the tailgate (front zone controller) |
+| `0x260` | `ZCU_DoorStatus` | 100 ms | four doors and the tailgate (front zone controller), forwarded to the BCM |
+| `0x050` | `SRS_Crash` | 20 ms, E2E | crash detected, crash type; safety path to the BCM |
+| `0x350` | `BCM_Status` (extended) | 100 ms + at once on a crash | crash response active, hazard lights, response time (µs) |
 
 The simulator produces these messages. When it starts, the driver opens the door,
 gets in and buckles up, and the car moves off only after D is selected.
 `zgw_replay.py sim --leak RR` adds a slow puncture; the dashboard button **Tyre
 leak (rear right)** starts the same scenario. The dashboard's **Cabin** buttons
 open and close a door or the tailgate, unbuckle the driver, or seat an unbuckled
-passenger, while the simulation keeps running.
+passenger, while the simulation keeps running. **Park & walk away** stops the
+car, switches READY off and lets the driver get out (the BCM then locks the
+car). **Crash** reports a frontal crash. Pressing either button again starts a
+new key cycle.
 
 ## Run it
 
@@ -78,7 +83,10 @@ python3 host/cluster/server.py      # http://localhost:8090  (F11 for full scree
 | Start of a drive | Door open at standstill (amber), READY with the belt lamp lit, belt buckled, D selected, then the car moves off in EV. |
 | Driver unbuckles at 78 km/h | The belt lamp flashed, the slow chime started, and the banner read "Fasten seat belt: driver". |
 | Rear left door opened at 80 km/h | Critical banner "Door open while driving: rear left", the door swung open on the outline, fast chime. |
+| Crash at 60 km/h | Banner "CRASH · doors unlocked · hazard lights on · audio muted · BCM responded in 21.9 ms", the hazard lamp flashed, the lock lamp went out, the chime stopped. |
 
 ![Cluster during a speed-spoofing attack](img/cluster-attack.png)
 
 ![Cluster: rear left door opened while driving, driver unbuckled, EV mode](img/cluster-cabin.png)
+
+![Cluster after a crash: doors unlocked, hazard lights, BCM response time](img/cluster-crash.png)

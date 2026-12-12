@@ -42,7 +42,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 TELEMETRY_PORT = 29537
 HISTORY = 600  # samples (60 s at 10 Hz)
 ATTACKS = {"spoof-speed", "spoof-speed-smart", "replay", "flood", "unknown", "hu-brake",
-           "hmi-raw-brake", "hmi-flood"}
+           "hmi-raw-brake", "hmi-flood", "fake-crash"}
 
 
 class State:
@@ -180,7 +180,8 @@ class Actions:
     def __init__(self, state: State, ip: str) -> None:
         self.state, self.ip = state, ip
         self.sim: subprocess.Popen | None = None
-        self.cabin = {"doors": [], "driver_belt": True, "passenger": False}
+        self.cabin = {"doors": [], "driver_belt": True, "passenger": False,
+                      "parked": False, "crash": False}
         self._write_cabin()
 
     def _write_cabin(self) -> None:
@@ -199,6 +200,14 @@ class Actions:
         elif what == "passenger":
             c["passenger"] = not c["passenger"]
             self.state.event(f"front passenger {'sits down, not buckled' if c['passenger'] else 'gets out'}")
+        elif what == "parked":
+            c["parked"], c["crash"] = not c["parked"], False
+            self.state.event("driver parks, switches off and walks away (expect walk-away lock)"
+                             if c["parked"] else "driver gets back in and drives off")
+        elif what == "crash":
+            c["crash"], c["parked"] = not c["crash"], False
+            self.state.event("airbag unit: FRONTAL CRASH (expect unlock + hazard lights)"
+                             if c["crash"] else "crash cleared: new key cycle, driving again")
         self._write_cabin()
 
     def _env(self) -> dict:
@@ -327,7 +336,8 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
             elif route == "/api/fault" and body.get("kind") in ("crash-ids", "hang-gateway"):
                 actions.fault(body["kind"])
             elif route == "/api/cabin" and body.get("toggle") in (
-                    "FL", "FR", "RL", "RR", "Tailgate", "driver_belt", "passenger"):
+                    "FL", "FR", "RL", "RR", "Tailgate", "driver_belt", "passenger",
+                    "parked", "crash"):
                 actions.toggle_cabin(body["toggle"])
             elif route == "/api/reset":
                 actions.reset()

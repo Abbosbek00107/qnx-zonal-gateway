@@ -65,6 +65,10 @@ header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .hyb.charging { color: var(--warning); }
 #l-belt.on, #l-door.on { stroke: var(--critical); }
 #l-door.on.l1 { stroke: var(--warning); }
+#l-lock.on { stroke: #7fb2ff; }
+#l-hazard.on { stroke: var(--critical); animation: blink .75s steps(2) infinite; }
+#banner.crash { display: block; background: rgba(229,72,77,.25); color: #fff; border: 1px solid var(--critical);
+  font-weight: 600; }
 #l-belt.on.l2, #l-belt.on.l3, #l-door.on.l2 { animation: blink .8s steps(2) infinite; }
 .mode.sport { color: var(--sport); border-color: #6b2c17; }
 

@@ -33,6 +33,14 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
   bus driver checks each `open()` against a per-bus policy by caller uid: the
   Android bridge cannot even read the chassis bus
   ([details](docs/architecture.md#least-privilege)).
+* **Post-crash response with a plausibility check** — when the airbag unit
+  reports a crash, the body controller on QNX unlocks every door, switches the
+  hazard lights on and mutes the audio for the emergency call: **145 µs** after
+  the confirming frame (22 ms including the 2-frame confirmation). A forged
+  "crash" that passes the E2E check (valid checksum, consecutive counters) is
+  still refused for a parked car — the doors stay locked and the IDS raises
+  `PLAUSIBILITY` ([details](docs/architecture.md#post-crash-response)). The
+  BCM also locks the car when the driver walks away.
 * **Self-healing** — a watchdog starts every service, receives heartbeat pulses
   and restarts crashed (≈ 0.25 s) or hung (≈ 0.8 s) services automatically.
 * **Comfort domain** — simulated HVAC and audio ECUs on the comfort bus, driven

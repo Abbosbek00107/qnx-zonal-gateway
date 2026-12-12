@@ -100,12 +100,51 @@ Priority ladder (higher pre-empts lower):
 | Flooding (DoS) | IDS `FLOOD` (bus load) + top talker | reported |
 | Diagnostic probing | IDS `UNKNOWN_ID` | reported; unknown ids are never forwarded |
 | ECU silenced (bus-off attack, failure) | IDS `TIMEOUT` | reported; consumers fall back (audio speed compensation → 0) |
+| Forged crash signal to open a parked car | receiver-side plausibility in the BCM → IDS `PLAUSIBILITY` | refused, doors stay locked |
 
 **Response policy.** The IDS quarantines attacked ids that the gateway forwards to the
 *comfort* domain (e.g. spoofed vehicle speed manipulating speed-dependent volume).
 Safety ids are **reported, never silently dropped**: a false positive that removes
 brake data from the rear zone would be more dangerous than the attack. The policy is
 configurable (`zgw-ids -q comfort|all|none`).
+
+## Post-crash response
+
+A real car unlocks its doors and switches the hazard lights on after a crash, so
+rescuers can get in. The same function is also a target: a thief who can send a
+"crash" frame wants exactly that unlock.
+
+```
+SRS (airbag unit)                zgw-gateway                 zgw-comfort (BCM)
+SRS_Crash 0x050, 20 ms,  --vcan0--> safety path (FIFO 60) --vcan1--> E2E: checksum + alive counter
+E2E protected                                                         confirm: 2 consecutive frames
+                                                                      plausible: > 5 km/h in the last 2 s
+                                                                      -> unlock, hazard, mute audio
+                                                                         BCM_Status 0x350 sent at once
+```
+
+* The decision is made by the receiver, on the copy the gateway forwarded. The
+  BCM also reads the chassis copy, but only as a timestamp for the response time.
+* **E2E alone is not enough.** The `fake-crash` attack sends valid checksums in
+  bursts of consecutive alive counters, so inside a burst the counter check
+  passes. The plausibility rule refuses it anyway: a car that has not moved for
+  2 s cannot have crashed into anything at speed. The BCM reports the refusal to
+  the IDS (`ZGW_MSG_IDS_REPORT`, type `PLAUSIBILITY`).
+* The state is latched until the next key cycle (READY off → on).
+* Response time is measured from the first crash frame on the chassis bus to the
+  BCM's unlock frame, and shown on the cluster.
+* **Residual risk:** an attacker who forges a crash while the car is moving
+  makes the doors unlock and the hazard lights come on. That is the safe
+  direction (no brake or steering effect), and the IDS still reports the
+  counter and rate anomalies.
+
+Measured on the QEMU target:
+
+| Scenario | Result |
+|---|---|
+| Crash while driving | doors unlocked, hazard on, audio muted: **145 µs** after the confirming frame, 22 ms after the first (2 × 20 ms confirmation) |
+| `fake-crash` attack, car parked (600 frames in 3 s) | 100 refused as implausible, 89 refused as out of sequence; doors stayed locked; IDS: `PLAUSIBILITY` 2, `E2E` 474, `RATE` 14 |
+| Park and walk away | READY off, P, every door closed for 3 s → `walk-away lock - doors locked`; READY on unlocks |
 
 ## Least privilege
 
@@ -134,7 +173,7 @@ client is (`ConnectClientInfo()` → effective uid) and checks `config/vcan.acl`
 | zgw-gateway (621) | rw | rw | w |
 | zgw-ids (622) | r | r | r |
 | zgw-comfort (623) | rw (hosts the simulated VCU) | rw | - |
-| zgw-cluster (624) | r | - | - |
+| zgw-cluster (624) | r | r (BCM status) | - |
 | zgw-telemetry (625) | r | r | r |
 | **zgw-hmi-bridge (626)** | **-** | rw | - |
 

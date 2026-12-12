@@ -10,6 +10,9 @@
  *             HU_MediaRequest 0x370   from the head unit (play, pause, next, track)
  *             ECM_Vehicle     0x200   vehicle speed, forwarded by the gateway
  *             ECM_Engine      0x210   outside temperature, forwarded by the gateway
+ *             SRS_Crash       0x050   airbag unit crash signal, forwarded by the
+ *                                     gateway's safety path (E2E protected)
+ *             ZCU_DoorStatus  0x260   door switches, forwarded by the gateway
  *   sends     HVAC_Status     0x300   every 100 ms
  *             AUDIO_Status    0x320   every 100 ms
  *             BCM_Status      0x350   every 100 ms
@@ -17,7 +20,22 @@
  * The BCM keeps the convenience settings (automatic headlights, daytime
  * running lights, welcome light, ambient light level, auto-lock, mirror
  * folding, child lock, display dimmer) and acts on them: with auto-lock the doors lock above
- * 15 km/h and unlock in P.
+ * 15 km/h and unlock when the driver shifts into P. Walk-away lock: READY
+ * off, in P, every door closed for 3 s -> locked. READY on unlocks.
+ *
+ * Post-crash response (BCM): when the airbag unit reports a crash, unlock
+ * every door, switch the hazard lights on and mute the audio (room for the
+ * emergency call). The crash signal is checked by this receiver before it
+ * acts (end-to-end): valid checksum, alive counter advancing by exactly one,
+ * crash set in 2 consecutive frames, and plausibility - the car must have
+ * been moving (> 5 km/h) within the last 2 s. A "crash" reported for a
+ * parked car is how a thief would try to open it: it is refused, the doors
+ * stay locked, and the BCM reports a PLAUSIBILITY alert to the IDS.
+ * The state is latched until the next key cycle (READY off -> on).
+ * Response time - from the first crash frame on the chassis bus to the
+ * unlock command on the comfort bus - is measured and reported in
+ * BCM_Status. The chassis copy of 0x050 is used ONLY as that timestamp;
+ * the decision uses the copy the gateway forwarded.
  *
  * The audio ECU also owns the media player: track, play/pause and position
  * live here and are reported in AUDIO_Status, the head unit only sends
@@ -61,6 +79,10 @@
 
 #define TICK_MS          100
 #define SPEED_TIMEOUT_MS 500
+#define CRASH_DEBOUNCE   2    /* consecutive crash frames before acting     */
+#define MOVING_KMH       5.0  /* "moving" for crash plausibility            */
+#define MOVING_HOLD_NS   (2 * ZGW_NS_PER_SEC)
+#define WALKAWAY_NS      (3 * ZGW_NS_PER_SEC)
 
 static struct {
     pthread_mutex_t lock;
@@ -82,6 +104,18 @@ static struct {
     int lights, ambient, convenience; /* bit fields as in BCM_Status */
     int dimmer;                       /* display illumination 1..10 */
     int doors_locked;
+    int doors_open;                 /* ZCU_DoorStatus bits                     */
+    uint64_t walkaway_since;
+    int prev_gear, prev_ready;
+    /* BCM post-crash response */
+    int crash_active, hazard;
+    unsigned crash_us;              /* first crash frame -> unlock sent, us     */
+    int crash_ctr, crash_debounce;  /* last alive counter, consecutive frames   */
+    uint64_t crash_first_ts;        /* chassis-bus ingress of the first frame   */
+    uint64_t crash_last_ts;         /* ... and of the latest crash frame        */
+    unsigned crash_proc_us;         /* confirming frame -> unlock sent, us      */
+    unsigned refused[3];            /* bad checksum, out of sequence, parked    */
+    uint64_t moving_until_ns;       /* speed > MOVING_KMH seen until this time  */
 } st = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .cabin_c = 34.0, .target_c = 22.0, .outside_c = 31.0,
@@ -89,6 +123,7 @@ static struct {
     .volume = 12, .speed_comp = 1, .source = 1,
     .drive_mode = 1, /* Comfort */
     .lights = 0x07, .ambient = 6, .convenience = 0x01, .dimmer = 8,
+    .crash_ctr = -1,
 };
 
 enum { DRIVE_NONE, DRIVE_ACCEPTED, DRIVE_NOT_READY, DRIVE_BATTERY_LOW, DRIVE_BRAKING };
@@ -102,17 +137,106 @@ static const int TRACK_S[] = {222, 245, 198, 271, 178, 312};
 enum { MEDIA_PLAY = 1, MEDIA_PAUSE, MEDIA_TOGGLE, MEDIA_NEXT, MEDIA_PREV, MEDIA_SELECT };
 
 static int fd, fd_chassis;
+static int ids_coid = -1; /* used by the rx-comfort thread only */
+
+/* BCM_Status 0x350, from the current state (caller holds st.lock). */
+static void bcm_frame(struct zgw_can_frame *f)
+{
+    memset(f, 0, sizeof(*f));
+    f->id = 0x350;
+    f->dlc = 8;
+    f->data[0] = (uint8_t)st.lights;
+    f->data[1] = (uint8_t)st.ambient;
+    f->data[2] = (uint8_t)st.convenience;
+    f->data[3] = (uint8_t)st.doors_locked;
+    f->data[4] = (uint8_t)st.dimmer;
+    f->data[5] = (uint8_t)(st.crash_active | st.hazard << 1);
+    f->data[6] = (uint8_t)(st.crash_us & 0xFF);
+    f->data[7] = (uint8_t)(st.crash_us >> 8);
+}
+
+/*
+ * One SRS_Crash frame from the gateway. Returns 1 = act now, -1 = refused
+ * (reason in why), 0 = nothing to do. Caller holds st.lock.
+ */
+static int crash_input(const struct zgw_can_frame *f, uint64_t now, char *why, size_t n)
+{
+    const uint8_t *d = f->data;
+    int crash = d[0] & 1;
+    if (f->dlc < 8 || zgw_e2e_checksum(0x050, d) != d[ZGW_E2E_CHECKSUM_BYTE]) {
+        st.crash_debounce = 0;
+        snprintf(why, n, "crash frame with a bad checksum ignored");
+        return crash ? -1 : 0;
+    }
+    int ctr = d[ZGW_E2E_COUNTER_BYTE] & 0x0F;
+    int in_sequence = st.crash_ctr < 0 || ctr == ((st.crash_ctr + 1) & 0x0F);
+    st.crash_ctr = ctr;
+    if (!crash) {
+        st.crash_debounce = 0;
+        st.crash_first_ts = 0;
+        return 0;
+    }
+    if (!in_sequence) {
+        st.crash_debounce = 0;
+        snprintf(why, n, "crash frame out of sequence (alive counter %d) ignored", ctr);
+        return -1;
+    }
+    if (st.crash_active || ++st.crash_debounce < CRASH_DEBOUNCE) {
+        return 0;
+    }
+    if (now > st.moving_until_ns) {
+        st.crash_debounce = 0;
+        snprintf(why, n, "crash reported for a parked car - doors stay locked");
+        return -1;
+    }
+    return 1;
+}
 
 static int clampi(int v, int lo, int hi)
 {
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-static void handle(const struct zgw_can_frame *f)
+static void handle(const struct zgw_can_frame *f, int from_comfort)
 {
     const uint8_t *d = f->data;
+    uint64_t now = zgw_now_ns();
+    int crash = 0;
+    char why[96] = "";
+    struct zgw_can_frame bcm;
     pthread_mutex_lock(&st.lock);
     switch (zgw_can_id(f)) {
+    case 0x050: /* SRS_Crash */
+        if (!from_comfort) { /* chassis copy: timestamp only, never a decision */
+            if ((d[0] & 1) && !st.crash_active) {
+                if (st.crash_first_ts == 0) {
+                    st.crash_first_ts = f->ts_ns;
+                }
+                st.crash_last_ts = f->ts_ns;
+            }
+            break;
+        }
+        crash = crash_input(f, now, why, sizeof(why));
+        if (crash == 1) {
+            st.crash_active = 1;
+            st.hazard = 1;
+            st.doors_locked = 0;
+            st.mute = 1;
+            st.playing = 0;
+            uint64_t done = zgw_now_ns();
+            uint64_t t0 = st.crash_first_ts ? st.crash_first_ts : f->ts_ns;
+            uint64_t t1 = st.crash_last_ts ? st.crash_last_ts : f->ts_ns;
+            uint64_t us = (done - t0) / 1000;
+            st.crash_us = us > 65535 ? 65535 : (unsigned)us;
+            st.crash_proc_us = (unsigned)((done - t1) / 1000);
+            bcm_frame(&bcm); /* sent right away, not at the next tick */
+        }
+        break;
+    case 0x260: /* ZCU_DoorStatus (forwarded) */
+        if (from_comfort) {
+            st.doors_open = d[0] & 0x1F;
+        }
+        break;
     case 0x310: /* HU_HvacRequest */
         st.target_c = clampi(d[0], 32, 60) * 0.5;
         st.fan = d[1] & 0x0F;
@@ -170,7 +294,10 @@ static void handle(const struct zgw_can_frame *f)
         break;
     case 0x200: /* ECM_Vehicle (forwarded) */
         st.speed_kmh = (d[0] | d[1] << 8) * 0.01;
-        st.speed_ts = zgw_now_ns();
+        st.speed_ts = now;
+        if (st.speed_kmh > MOVING_KMH) {
+            st.moving_until_ns = now + MOVING_HOLD_NS;
+        }
         break;
     case 0x210: /* ECM_Engine (forwarded) */
         st.outside_c = d[2] * 0.5 - 40;
@@ -180,6 +307,19 @@ static void handle(const struct zgw_can_frame *f)
         st.gear = d[0] & 7;
         st.ready = d[0] >> 3 & 1;
         st.soc = d[1] * 0.5;
+        if (st.ready && !st.prev_ready) { /* key cycle: driver inside, READY on */
+            if (st.crash_active) {
+                printf("bcm: key cycle - crash state cleared\n");
+            }
+            st.crash_active = st.hazard = st.mute = 0;
+            st.crash_us = 0;
+            st.crash_first_ts = st.crash_last_ts = 0;
+            if (st.doors_locked) {
+                printf("bcm: READY - doors unlocked\n");
+            }
+            st.doors_locked = 0;
+        }
+        st.prev_ready = st.ready;
         break;
     case 0x100: /* ESC_Brake */
         st.abs_active = d[2] >> 1 & 1;
@@ -207,7 +347,40 @@ static void handle(const struct zgw_can_frame *f)
     default:
         break;
     }
+    unsigned crash_us = st.crash_us, proc_us = st.crash_proc_us;
+    int reason = crash == -1 ? (strstr(why, "checksum") ? 0 : strstr(why, "parked") ? 2 : 1) : -1;
+    unsigned refused = 0;
+    if (reason >= 0) {
+        refused = ++st.refused[reason];
+    }
     pthread_mutex_unlock(&st.lock);
+
+    if (crash == 1) {
+        if (write(fd, &bcm, sizeof(bcm)) != (ssize_t)sizeof(bcm)) {
+            perror("comfort: write crash response");
+        }
+        printf("bcm: CRASH - doors unlocked, hazard lights on, audio muted: %u us after the "
+               "first crash frame (2-frame confirmation), %u us after the confirming frame\n",
+               crash_us, proc_us);
+    } else if (crash == -1) {
+        static uint64_t next_log[3];
+        if (now >= next_log[reason]) { /* per reason: one line and one IDS report per 2 s */
+            next_log[reason] = now + 2 * ZGW_NS_PER_SEC;
+            printf("bcm: %s (%u so far)\n", why, refused);
+            if (reason == 2) {
+                struct zgw_msg_ids_report r;
+                memset(&r, 0, sizeof(r));
+                r.hdr.type = ZGW_MSG_IDS_REPORT;
+                r.type = ZGW_ALERT_PLAUSIBILITY;
+                r.id = 0x050;
+                r.bus = ZGW_BUS_COMFORT;
+                snprintf(r.text, sizeof(r.text), "BCM: crash while parked, refused");
+                if (zgw_request(&ids_coid, ZGW_IDS_NAME, &r, sizeof(r), NULL, 0) != 0) {
+                    fprintf(stderr, "bcm: IDS report failed: %s\n", strerror(errno));
+                }
+            }
+        }
+    }
     fflush(stdout);
 }
 
@@ -226,7 +399,7 @@ static void *rx_thread(void *arg)
             exit(EXIT_FAILURE);
         }
         for (size_t i = 0; i < (size_t)n / sizeof(frames[0]); i++) {
-            handle(&frames[i]);
+            handle(&frames[i], bus_fd == fd);
         }
     }
     return NULL;
@@ -285,21 +458,29 @@ static void tick(void)
     f[1].data[6] = (uint8_t)(st.position_ds & 0xFF);
     f[1].data[7] = (uint8_t)(st.position_ds >> 8);
 
-    /* BCM: auto-lock above 15 km/h, unlock in P */
-    if (st.convenience & 1) {
+    /* BCM: auto-lock above 15 km/h, unlock when the driver shifts into P */
+    uint64_t now = zgw_now_ns();
+    if ((st.convenience & 1) && !st.crash_active) {
         if (speed_valid && st.speed_kmh > 15.0) {
             st.doors_locked = 1;
-        } else if (st.gear == 0) {
+        } else if (st.gear == 0 && st.prev_gear != 0) {
             st.doors_locked = 0;
         }
     }
-    f[2].id = 0x350; /* BCM_Status */
-    f[2].dlc = 8;
-    f[2].data[0] = (uint8_t)st.lights;
-    f[2].data[1] = (uint8_t)st.ambient;
-    f[2].data[2] = (uint8_t)st.convenience;
-    f[2].data[3] = (uint8_t)st.doors_locked;
-    f[2].data[4] = (uint8_t)st.dimmer;
+    st.prev_gear = st.gear;
+    /* walk-away lock: READY off, P, every door closed for 3 s */
+    if (!st.ready && st.gear == 0 && st.doors_open == 0 && !st.crash_active) {
+        if (st.walkaway_since == 0) {
+            st.walkaway_since = now;
+        } else if (!st.doors_locked && now - st.walkaway_since > WALKAWAY_NS) {
+            st.doors_locked = 1;
+            printf("bcm: walk-away lock - doors locked\n");
+            fflush(stdout);
+        }
+    } else {
+        st.walkaway_since = 0;
+    }
+    bcm_frame(&f[2]);
 
     struct zgw_can_frame vcu;
     memset(&vcu, 0, sizeof(vcu));

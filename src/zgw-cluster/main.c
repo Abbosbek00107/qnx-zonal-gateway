@@ -31,6 +31,10 @@
  *    open door or tailgate is shown on the car outline; above 5 km/h it is a
  *    critical warning with a chime.
  *  - Hybrid state (VCU_Powertrain): EV, Hybrid (engine helps) or Charging.
+ *  - Post-crash: the cluster also listens (read-only) to the comfort bus for
+ *    BCM_Status 0x350 - what the body controller actually DID after a crash
+ *    (doors unlocked, hazard lights, its measured response time) and the
+ *    lock state. The cluster shows the BCM's result, not the raw airbag frame.
  *  - Odometer and trip computer are integrated here from the trusted speed.
  *    The odometer is persisted (write temp file + rename, atomic) so it
  *    survives a crash, a watchdog restart or a reboot.
@@ -108,6 +112,10 @@ static struct {
     /* VCU_DriveMode 0x234 */
     int mode;
     uint64_t mode_ts;
+    /* BCM_Status 0x350 (comfort bus) */
+    int bcm_crash, hazard, locked;
+    unsigned crash_us;
+    uint64_t bcm_ts;
     /* TPMS_Status 0x240 */
     double tyre_bar[4];
     int tyre_c[4];
@@ -133,6 +141,7 @@ static struct {
 
 static const char *odo_path = "/data/zgw/var/odometer";
 static int ids_coid = -1, gw_coid = -1;
+static int fd_body = -1; /* comfort bus, read-only: BCM status */
 
 static int fresh(uint64_t ts, uint64_t now, unsigned ms)
 {
@@ -255,8 +264,19 @@ static void decode(const struct zgw_can_frame *f, uint64_t now)
         in.srs_ts = now;
         break;
     case 0x260:
-        in.doors = d[0] & 0x1F;
-        in.door_ts = now;
+        if (f->bus == ZGW_BUS_CHASSIS) {
+            in.doors = d[0] & 0x1F;
+            in.door_ts = now;
+        }
+        break;
+    case 0x350:
+        if (f->bus == ZGW_BUS_COMFORT) {
+            in.locked = d[3] & 1;
+            in.bcm_crash = d[5] & 1;
+            in.hazard = d[5] >> 1 & 1;
+            in.crash_us = (unsigned)(d[6] | d[7] << 8);
+            in.bcm_ts = now;
+        }
         break;
     case 0x234:
         in.mode = d[0] & 3;
@@ -277,7 +297,7 @@ static void decode(const struct zgw_can_frame *f, uint64_t now)
 static void *bus_thread(void *arg)
 {
     int fd = (int)(intptr_t)arg;
-    zgw_name_thread("cluster-rx");
+    zgw_name_thread(fd == fd_body ? "cluster-rx-body" : "cluster-rx");
     struct zgw_can_frame frames[32];
     for (;;) {
         ssize_t n = read(fd, frames, sizeof(frames));
@@ -399,6 +419,12 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
     int moving = src == NULL || speed >= DOOR_MOVING_KMH; /* unknown speed: assume moving */
     int door_level = doors == 0 ? 0 : moving ? 2 : 1;
     int chime = door_level == 2 || belt_level == 3 ? 2 : belt_level == 2 ? 1 : 0;
+    int bcm_ok = fresh(in.bcm_ts, now, 300);
+    int bcm_locked = in.locked, bcm_crash = in.bcm_crash, bcm_hazard = in.hazard;
+    unsigned bcm_us = in.crash_us;
+    if (bcm_ok && bcm_crash) {
+        chime = 0; /* after a crash the cabin is for the emergency call */
+    }
     if (src != NULL) {
         double km = speed * dt / 3600.0;
         st.odo_km += km;
@@ -470,8 +496,14 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
     jb(j, "},\"lamps\":{\"ready\":%d,\"brake\":%d,\"abs\":%d,\"tpms\":%d,\"security\":%d,"
           "\"speed_fault\":%d,\"low_fuel\":%d,\"belt\":%d,\"door\":%d}",
        ready, brake, abs_on, low != 0, security, speed_fault, low_fuel, belt_level, door_level);
-    jb(j, ",\"cabin\":{\"doors\":%d,\"unbelted\":%d,\"srs\":%d,\"chime\":%d}", doors,
+    jb(j, ",\"cabin\":{\"doors\":%d,\"unbelted\":%d,\"srs\":%d,\"chime\":%d", doors,
        ready ? unbelted : 0, srs_ok, chime);
+    if (bcm_ok) {
+        jb(j, ",\"locked\":%d,\"crash\":%d,\"hazard\":%d,\"crash_us\":%u}", bcm_locked,
+           bcm_crash, bcm_hazard, bcm_us);
+    } else {
+        jb(j, ",\"locked\":null,\"crash\":null,\"hazard\":null,\"crash_us\":null}");
+    }
     jb(j, ",\"trust\":{\"e2e_rejected\":%llu,\"counter_rejected\":%llu,\"quarantined\":%d,"
           "\"last_alert\":\"%s\"}",
        (unsigned long long)e2e_rej, (unsigned long long)ctr_rej, quarantined,
@@ -532,8 +564,14 @@ int main(int argc, char **argv)
         perror("cluster: timer");
         return EXIT_FAILURE;
     }
+    fd_body = zgw_vcan_open(ZGW_BUS_COMFORT, O_RDONLY);
+    if (fd_body == -1) {
+        fprintf(stderr, "cluster: /dev/vcan1: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
     pthread_t tid;
     pthread_create(&tid, NULL, bus_thread, (void *)(intptr_t)fd);
+    pthread_create(&tid, NULL, bus_thread, (void *)(intptr_t)fd_body);
     printf("zgw-cluster %s: -> %s:%d every %d ms (prio %d), odometer %.1f km (%s)\n", ZGW_VERSION,
            host, port, TICK_MS, prio, st.odo_km, odo_path);
     fflush(stdout);

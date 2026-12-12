@@ -37,6 +37,7 @@ reviewers can verify the QNX connection quickly.
 | Client credentials in a resource manager | `connect_funcs.open`, `ConnectClientInfo()`, `iofunc_ocb_attach()` | `src/devc-vcan/main.c` → `vcan_open()`, `src/devc-vcan/acl.c` | Per-bus read/write policy by caller uid (`config/vcan.acl`); refusals logged |
 | Sandbox self-check | `open("/dev/vcan0")` must fail with `EACCES` | `src/zgw-hmi-bridge/main.c` → `main()` | Android's door refuses to run if it could reach the safety bus |
 | Least-privilege bus access | `open("/dev/vcan0", O_RDONLY)` + ACL `r` | `src/zgw-cluster/main.c` → `main()`, `config/vcan.acl` | The cluster can read the chassis bus but can never transmit on it |
+| Event-driven safety reaction | blocking `read()` on `/dev/vcan1` (deferred `MsgReply`), immediate `write()`, `MsgSend` to the IDS | `src/zgw-comfort/main.c` → `handle()`, `crash_input()` | The BCM wakes on the forwarded crash frame and unlocks within 145 µs of the confirming frame; an implausible crash is reported to the IDS |
 | QEMU system image | `mkqnximage --type=qemu` | `scripts/vm.sh` | Reproducible QNX 8.0 target |
 | Remote debugging | `pdebug`, `ntox86_64-gdb`, `target qnx` | `scripts/debug-server.sh`, `.vscode/launch.json` | Source-level debugging on the target |
 

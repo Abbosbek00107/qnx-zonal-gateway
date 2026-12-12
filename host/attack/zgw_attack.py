@@ -5,6 +5,10 @@ Run the vehicle simulator at the same time (host/replay/zgw_replay.py sim), then
 
     zgw_attack.py spoof-speed           naive spoofing of 0x200 (wrong checksum)   -> E2E
     zgw_attack.py spoof-speed --smart   correct checksum, own counter, extra rate  -> RATE / E2E
+    zgw_attack.py fake-crash            "crash" from the airbag unit to open a parked car:
+                                        valid checksum, bursts of consecutive counters
+                                        (beats the E2E check) -> refused by the BCM's
+                                        plausibility check -> PLAUSIBILITY
     zgw_attack.py replay                re-send one captured brake frame           -> E2E (counter)
     zgw_attack.py flood                 highest-priority id 0x000 at full speed    -> FLOOD
     zgw_attack.py unknown               diagnostic requests on the chassis bus     -> UNKNOWN_ID
@@ -40,7 +44,8 @@ def periodic(sender: Sender, make, rate_hz: float, duration: float, burst: int =
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("scenario", choices=["spoof-speed", "replay", "flood", "unknown", "hu-brake"])
+    p.add_argument("scenario", choices=["spoof-speed", "replay", "flood", "unknown", "hu-brake",
+                                          "fake-crash"])
     p.add_argument("--target")
     p.add_argument("--duration", type=float, default=5.0, help="seconds (default 5)")
     p.add_argument("--smart", action="store_true", help="attacker knows the E2E scheme")
@@ -74,6 +79,14 @@ def main() -> None:
     elif args.scenario == "unknown":
         periodic(s, lambda i: Frame(0x7DF, bytes([0x02, 0x10, 0x03]), bus=BUS_CHASSIS),
                  rate_hz=10, duration=args.duration)
+
+    elif args.scenario == "fake-crash":
+        msg = db["SRS_Crash"]
+        data = msg.encode({"CrashDetected": 1, "CrashType": 1})
+        # 4 frames per burst with counters k, k+1, k+2, k+3: inside a burst the
+        # alive counter advances by exactly one, as the receiver expects
+        periodic(s, lambda i: Frame(0x050, e2e_protect(0x050, data, i), bus=BUS_CHASSIS),
+                 rate_hz=50, duration=args.duration, burst=4)
 
     elif args.scenario == "hu-brake":
         msg = db["ESC_Brake"]

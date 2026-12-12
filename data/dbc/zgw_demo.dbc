@@ -8,6 +8,10 @@ BU_: ESC EPS ECM VCU TPMS SRS ZCU HVAC AUDIO HU GW RZC IC BCM
 
 CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scratch for this project (MIT licence) - not derived from any OEM database. Bus 0 = chassis, 1 = comfort, 2 = rear zone. Byte 6 low nibble = alive counter, byte 7 = E2E checksum on protected messages.";
 
+BO_ 80 SRS_Crash: 8 SRS
+ SG_ CrashDetected : 0|1@1+ (1,0) [0|1] "" BCM,IC
+ SG_ CrashType : 1|2@1+ (1,0) [0|3] "" BCM,IC
+
 BO_ 256 ESC_Brake: 8 ESC
  SG_ BrakePressure : 0|16@1+ (0.01,0) [0|200] "bar" GW
  SG_ BrakePedal : 16|1@1+ (1,0) [0|1] "" GW
@@ -117,6 +121,9 @@ BO_ 848 BCM_Status: 8 BCM
  SG_ ChildLock : 18|1@1+ (1,0) [0|1] "" HU
  SG_ DoorsLocked : 24|1@1+ (1,0) [0|1] "" HU
  SG_ DisplayDimmer : 32|8@1+ (1,0) [1|10] "" HU
+ SG_ CrashActive : 40|1@1+ (1,0) [0|1] "" HU
+ SG_ HazardLights : 41|1@1+ (1,0) [0|1] "" HU
+ SG_ CrashResponseTime : 48|16@1+ (1,0) [0|65535] "us" HU
 
 BO_ 864 HU_BodyRequest: 4 HU
  SG_ AutoHeadlights : 0|1@1+ (1,0) [0|1] "" BCM
@@ -141,6 +148,7 @@ BO_ 880 HU_MediaRequest: 2 HU
  SG_ MediaTrack : 8|8@1+ (1,0) [0|5] "" AUDIO
 
 VAL_ 560 GearLever 0 "P" 1 "R" 2 "N" 3 "D" ;
+VAL_ 80 CrashType 0 "None" 1 "Front" 2 "Side" 3 "Rear" ;
 VAL_ 560 HybridMode 0 "EV" 1 "Hybrid" 2 "EngineCharging" ;
 VAL_ 564 ActiveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
 VAL_ 880 MediaCommand 1 "Play" 2 "Pause" 3 "Toggle" 4 "Next" 5 "Previous" 6 "Select" ;

@@ -131,6 +131,8 @@ function render(f) {
   lamp("l-fuel", L.low_fuel);
   lamp("l-belt", L.belt);
   lamp("l-door", L.door);
+  lamp("l-lock", cab.locked);
+  lamp("l-hazard", cab.hazard);
   $("l-belt").classList.remove("l1", "l2", "l3");
   if (L.belt) $("l-belt").classList.add(`l${L.belt}`);
   $("l-door").classList.remove("l1", "l2");
@@ -142,7 +144,11 @@ function render(f) {
   const DOOR = { 0: "front left", 1: "front right", 2: "rear left", 3: "rear right", 4: "tailgate" };
   const openDoors = Object.keys(DOOR).filter((i) => (cab.doors >> i) & 1).map((i) => DOOR[i]);
   const who = (cab.unbelted & 1 ? ["driver"] : []).concat(cab.unbelted & 2 ? ["passenger"] : []);
-  if (L.door === 2) {
+  if (cab.crash) {
+    b.className = "crash";
+    b.textContent = `CRASH · doors unlocked · hazard lights on · audio muted · ` +
+      `BCM responded in ${(cab.crash_us / 1000).toFixed(1)} ms · emergency call`;
+  } else if (L.door === 2) {
     b.className = "crit";
     b.textContent = `Door open while driving: ${openDoors.join(", ")}`;
   } else if (L.security) {

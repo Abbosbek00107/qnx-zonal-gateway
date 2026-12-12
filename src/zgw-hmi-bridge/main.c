@@ -80,6 +80,7 @@ static struct {
     double tyre_bar[4]; /* TPMS_Status 0x240 */
     uint64_t tpms_ts;
     int body_lights, body_ambient, body_conv, doors_locked, dimmer; /* BCM_Status 0x350 */
+    int crash, hazard, crash_us;
     uint64_t body_ts;
     /* current head-unit request (kept in sync with any other head unit, e.g.
      * the web dashboard, by watching 0x310/0x330 on the bus) */
@@ -600,6 +601,9 @@ static void *bus_thread(void *arg)
                 veh.body_conv = d[2] & 7;
                 veh.doors_locked = d[3] & 1;
                 veh.dimmer = d[4];
+                veh.crash = d[5] & 1;
+                veh.hazard = d[5] >> 1 & 1;
+                veh.crash_us = d[6] | d[7] << 8;
                 veh.body_ts = now;
                 break;
             case 0x360:
@@ -679,10 +683,11 @@ static void push_state(void)
     J(",\"body\":");
     if (now - veh.body_ts < 500 * ZGW_NS_PER_MS) {
         J("{\"auto_lights\":%d,\"drl\":%d,\"welcome\":%d,\"ambient\":%d,\"auto_lock\":%d,"
-          "\"mirror_fold\":%d,\"child_lock\":%d,\"locked\":%d,\"dimmer\":%d}",
+          "\"mirror_fold\":%d,\"child_lock\":%d,\"locked\":%d,\"dimmer\":%d,"
+          "\"crash\":%d,\"hazard\":%d,\"crash_us\":%d}",
           veh.body_lights & 1, veh.body_lights >> 1 & 1, veh.body_lights >> 2 & 1,
           veh.body_ambient, veh.body_conv & 1, veh.body_conv >> 1 & 1, veh.body_conv >> 2 & 1,
-          veh.doors_locked, veh.dimmer);
+          veh.doors_locked, veh.dimmer, veh.crash, veh.hazard, veh.crash_us);
     } else {
         J("null");
     }
