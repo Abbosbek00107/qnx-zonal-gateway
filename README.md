@@ -141,6 +141,9 @@ slay -s SIGSTOP zgw-gateway   # hang the gateway - the watchdog restarts it
 
 `scripts/privcheck.sh` (from the host) shows who runs as which uid, the bus policy,
 and a brake frame sent with the HMI bridge's identity being refused.
+`scripts/demo-check.sh --reset` checks that everything is up and clean before a
+demo (services and their uids, host servers, one simulator, free memory); the
+3-minute walkthrough is in [docs/demo-script.md](docs/demo-script.md).
 
 Reproduce the measurements: `scripts/bench.sh` (latency, prioritised vs naive) and
 the attack scenarios in [docs/results.md](docs/results.md). Full environment setup:

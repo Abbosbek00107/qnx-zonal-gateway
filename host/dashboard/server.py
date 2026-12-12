@@ -41,6 +41,7 @@ from zgw.wire import BUS_COMFORT, Frame, Sender  # noqa: E402
 STATIC = Path(__file__).resolve().parent / "static"
 TELEMETRY_PORT = 29537
 HISTORY = 600  # samples (60 s at 10 Hz)
+CABIN_DEFAULT = {"doors": [], "driver_belt": True, "passenger": False, "parked": False, "crash": False}
 ATTACKS = {"spoof-speed", "spoof-speed-smart", "replay", "flood", "unknown", "hu-brake",
            "hmi-raw-brake", "hmi-flood", "fake-crash"}
 
@@ -180,8 +181,7 @@ class Actions:
     def __init__(self, state: State, ip: str) -> None:
         self.state, self.ip = state, ip
         self.sim: subprocess.Popen | None = None
-        self.cabin = {"doors": [], "driver_belt": True, "passenger": False,
-                      "parked": False, "crash": False}
+        self.cabin = dict(CABIN_DEFAULT, doors=[])
         self._write_cabin()
 
     def _write_cabin(self) -> None:
@@ -270,6 +270,10 @@ class Actions:
     def reset(self) -> None:
         self._target("/data/zgw/bin/zgw-ctl reset; /data/zgw/bin/zgw-ctl release")
         self.state.event("statistics reset, quarantines released")
+        if self.cabin != CABIN_DEFAULT:  # doors shut, belts on, driving again
+            self.cabin = dict(CABIN_DEFAULT, doors=[])
+            self._write_cabin()
+            self.state.event("cabin back to normal: doors closed, driver buckled, driving")
 
 
 def make_handler(state: State, hu: HeadUnit, actions: Actions):
