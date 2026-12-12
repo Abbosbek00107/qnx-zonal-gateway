@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DBC_PATH = ROOT / "data" / "dbc" / "zgw_demo.dbc"
+# Cabin state the dashboard asks the running simulator for (doors, belts).
+SIM_CONTROL = Path(os.environ.get("TMPDIR", "/tmp")) / "zgw-sim-control.json"
 ROUTES_PATH = ROOT / "config" / "routes.conf"
 LEASES = Path("/var/lib/libvirt/dnsmasq/virbr0.status")
 

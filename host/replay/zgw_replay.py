@@ -11,11 +11,18 @@ emergency stop) and emits every chassis message at its nominal period from
 config/routes.conf, with E2E counter + checksum on protected messages - the
 same traffic a front zone would put on the bus.
 
+The car is a plug-in hybrid: it drives electric (EV), starts the engine for
+high power demand (Hybrid) and, below 25 % battery, lets the engine recharge
+the battery (EngineCharging). Cabin: the driver opens the door, gets in and
+buckles up before the first drive; the dashboard can then open a door or
+unbuckle a belt at any time (SIM_CONTROL file, read twice a second).
+
 Private logs: keep them in data/private/ (gitignored). Never commit OEM data.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
@@ -24,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from zgw.dbc import Database, e2e_protect  # noqa: E402
-from zgw.target import DBC_PATH, load_routes, target_ip  # noqa: E402
+from zgw.target import DBC_PATH, SIM_CONTROL, load_routes, target_ip  # noqa: E402
 from zgw.wire import BUS_CHASSIS, Frame, Sender, parse_candump_line  # noqa: E402
 
 TICK = 0.010  # 10 ms simulation step
@@ -61,6 +68,10 @@ class Vehicle:
         self.tyre_temp = 18.0
         self.pressure = dict(TYRE_BAR)
         self.leak = leak  # wheel with a slow puncture (cluster warning demo)
+        self.hybrid_mode = 0  # 0 EV, 1 Hybrid, 2 EngineCharging
+        # cabin, as asked for by the dashboard (see apply_control)
+        self.control = {"doors": [], "driver_belt": True, "passenger": False}
+        self.control_mtime = 0.0
 
     def step(self, dt: float) -> None:
         self.t += dt
@@ -68,6 +79,8 @@ class Vehicle:
         target, brake, steer = next((s, b, st) for end, s, b, st in CYCLE if tc < end)
         if steer == 8:  # gentle lane-keeping weave while cruising
             steer = 8 * math.sin(2 * math.pi * tc / 6)
+        if self.gear_lever != 3:  # getting in: foot on the brake until D is selected
+            target, brake, steer = 0, 30, 0
 
         if brake > 0:
             decel = brake * 0.12  # km/h per s per bar (roughly 0.9 g at 120 bar)
@@ -84,7 +97,6 @@ class Vehicle:
         self.steer_rate = (new_steer - self.steer) / dt
         self.steer = new_steer
         self.coolant = min(90.0, self.coolant + dt * 0.5)
-        self.fuel = max(5.0, self.fuel - dt * 0.002)
 
         # powertrain: traction power from throttle, regeneration from braking
         target_kw = self.throttle * 0.9 if self.brake < 2 else -min(60.0, self.brake * 0.8) * (self.speed > 5)
@@ -98,6 +110,9 @@ class Vehicle:
             self.engine_charging = False
         if self.engine_charging:
             self.soc = min(100.0, self.soc + 40.0 * dt / 3600 / BATTERY_KWH * 100)
+        # engine runs to charge, or to help when the driver asks for a lot of power
+        self.hybrid_mode = 2 if self.engine_charging else 1 if self.power > 45 else 0
+        if self.hybrid_mode:
             self.fuel = max(5.0, self.fuel - dt * 0.004)
         # tyres warm up with speed; pressure follows temperature
         self.tyre_temp += (18 + self.speed * 0.15 - self.tyre_temp) * dt / 60
@@ -107,6 +122,30 @@ class Vehicle:
                 self.pressure[w] = max(1.2, self.pressure[w] - 0.02 * dt)
             else:
                 self.pressure[w] = base
+
+    def apply_control(self) -> None:
+        """Pick up door / belt changes the dashboard wrote to SIM_CONTROL."""
+        try:
+            mtime = SIM_CONTROL.stat().st_mtime
+            if mtime != self.control_mtime:
+                self.control_mtime = mtime
+                self.control.update(json.loads(SIM_CONTROL.read_text()))
+        except (OSError, ValueError):
+            pass
+
+    def cabin(self) -> tuple[dict[str, int], dict[str, int]]:
+        """Door and seat-belt switches. Getting in: driver door open for the
+        first 2 s, belt buckled at 2.5 s, drive (gear D) from 3 s."""
+        doors = {w: int(w in self.control["doors"]) for w in WHEELS}
+        doors["Tailgate"] = int("Tailgate" in self.control["doors"])
+        belt = self.control["driver_belt"]
+        if self.t < 2.0:
+            doors["FL"] = 1
+        if self.t < 2.5:
+            belt = False
+        passenger = self.control["passenger"]  # occupied but not buckled
+        return ({f"Door{k}" if k in WHEELS else k: v for k, v in doors.items()},
+                {"DriverBelt": int(belt), "PassengerBelt": 0, "PassengerOccupied": int(passenger)})
 
     @property
     def gear_lever(self) -> int:
@@ -130,6 +169,7 @@ class Vehicle:
 
     def signals(self) -> dict[str, dict[str, float]]:
         v = self.speed
+        doors, srs = self.cabin()
         yaw = self.steer / 500.0  # inner/outer wheel speed difference in turns
         return {
             "ESC_Brake": {
@@ -150,8 +190,10 @@ class Vehicle:
             "VCU_Powertrain": {
                 "GearLever": self.gear_lever, "Ready": self.ready,
                 "BatterySOC": self.soc, "RangeEV": self.soc * 1.65, "RangeFuel": self.fuel * 5.4,
-                "MotorPower": self.power,
+                "MotorPower": self.power, "HybridMode": self.hybrid_mode,
             },
+            "SRS_Status": srs,
+            "ZCU_DoorStatus": doors,
             "TPMS_Status": {
                 **{f"Pressure{w}": self.pressure[w] for w in WHEELS},
                 **{f"Temp{w}": self.tyre_temp for w in WHEELS},
@@ -175,6 +217,8 @@ def run_sim(sender: Sender, args: argparse.Namespace) -> None:
 
     while args.duration == 0 or car.t < args.duration:
         car.step(TICK)
+        if tick % 50 == 0:
+            car.apply_control()
         sig = car.signals()
         batch = []
         for cid, r in routes.items():

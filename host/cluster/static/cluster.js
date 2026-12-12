@@ -69,6 +69,9 @@ function render(f) {
   const mode = $("mode");
   mode.textContent = f.mode ?? "--";
   mode.className = "mode " + (f.mode || "").toLowerCase();
+  const hyb = $("hyb");
+  hyb.textContent = f.hybrid ?? "--";
+  hyb.className = "hyb " + (f.hybrid || "").toLowerCase();
   $("outside").textContent = `${num(f.outside, 0)} °C`;
 
   // power meter: -60 kW (charge) .. +100 kW (drive); zero at 37.5 %
@@ -95,6 +98,19 @@ function render(f) {
   }
   $("tyre-temp").textContent = f.tpms ? `${f.tpms.FL[1]} °C` : "no data";
 
+  // doors (zone controller), as decided by zgw-cluster
+  const cab = f.cabin || { doors: 0, unbelted: 0, chime: 0 };
+  const L0 = f.lamps || {};
+  ["FL", "FR", "RL", "RR", "Tailgate"].forEach((d, i) => {
+    const el = $(`d-${d}`), open = (cab.doors >> i) & 1;
+    el.classList.toggle("open", !!open);
+    el.classList.toggle("moving", L0.door === 2);
+    const [hx, hy] = el.dataset.hinge.split(" ");
+    el.setAttribute("transform", !open ? "" : d === "Tailgate" ? "translate(0 8)"
+      : `rotate(${el.dataset.swing} ${hx} ${hy})`);
+  });
+  setChime(cab.chime || 0);
+
   // energy
   $("soc").textContent = num(f.soc, 0);
   $("soc-bar").style.width = `${f.soc ?? 0}%`;
@@ -113,14 +129,29 @@ function render(f) {
   lamp("l-security", L.security);
   lamp("l-speed", L.speed_fault);
   lamp("l-fuel", L.low_fuel);
+  lamp("l-belt", L.belt);
+  lamp("l-door", L.door);
+  $("l-belt").classList.remove("l1", "l2", "l3");
+  if (L.belt) $("l-belt").classList.add(`l${L.belt}`);
+  $("l-door").classList.remove("l1", "l2");
+  if (L.door) $("l-door").classList.add(`l${L.door}`);
 
   // one banner, most severe first
   const b = $("banner");
   const tr = f.trust || {};
-  if (L.security) {
+  const DOOR = { 0: "front left", 1: "front right", 2: "rear left", 3: "rear right", 4: "tailgate" };
+  const openDoors = Object.keys(DOOR).filter((i) => (cab.doors >> i) & 1).map((i) => DOOR[i]);
+  const who = (cab.unbelted & 1 ? ["driver"] : []).concat(cab.unbelted & 2 ? ["passenger"] : []);
+  if (L.door === 2) {
+    b.className = "crit";
+    b.textContent = `Door open while driving: ${openDoors.join(", ")}`;
+  } else if (L.security) {
     b.className = "crit";
     b.textContent = `Network attack detected (${tr.last_alert || "IDS"})` +
       (degraded ? " · speed from backup source" : " · display data verified");
+  } else if (L.belt >= 2) {
+    b.className = "crit";
+    b.textContent = `Fasten seat belt: ${who.join(" and ") || "no data from the airbag unit"}`;
   } else if (L.tpms) {
     const names = { FL: "front left", FR: "front right", RL: "rear left", RR: "rear right" };
     const low = ["FL", "FR", "RL", "RR"].filter((w, i) => (f.tpms.low >> i) & 1).map((w) => names[w]);
@@ -129,6 +160,9 @@ function render(f) {
   } else if (L.speed_fault) {
     b.className = "warn";
     b.textContent = f.speed === null ? "Speed signal lost" : "Speed signal degraded · using ESC wheel speeds";
+  } else if (L.door === 1) {
+    b.className = "warn";
+    b.textContent = `Open: ${openDoors.join(", ")}`;
   } else {
     b.className = "";
   }
@@ -144,6 +178,30 @@ function render(f) {
   $("i-gw").className = gw && !gw.naive && gw.miss === 0 ? "ok" : "warn";
   $("qnx").classList.add("live");
 }
+
+// ---- chime: zgw-cluster decides the level (0 off, 1 slow, 2 fast), we only play it
+let actx = null, chimeTimer = null, chimeLevel = 0;
+function beep() {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+  o.frequency.value = 880;
+  g.gain.setValueAtTime(0.12, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+  o.connect(g).connect(actx.destination);
+  o.start(t);
+  o.stop(t + 0.2);
+}
+function setChime(level) {
+  if (level === chimeLevel) return;
+  chimeLevel = level;
+  clearInterval(chimeTimer);
+  if (level) chimeTimer = setInterval(beep, level === 2 ? 350 : 1000);
+}
+document.addEventListener("click", () => {   // browsers allow sound only after a click
+  actx = actx || new AudioContext();
+  actx.resume();
+  $("sound").classList.add("on");
+});
 
 // ---- stream from QNX (via host/cluster/server.py) -----------------------------
 let lastFrame = 0;

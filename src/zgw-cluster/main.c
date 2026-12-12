@@ -22,6 +22,15 @@
  *  - Warning lamps are computed here: low tyre pressure (< 1.9 bar), security
  *    (new IDS attack alert in the last 10 s; TIMEOUT counts as a fault, not an
  *    attack), speed-source fault, low fuel, brake.
+ *  - Seat-belt reminder (SRS_Status 0x250), in the spirit of Euro NCAP: with
+ *    READY on, an unbuckled driver (or an occupied, unbuckled passenger seat)
+ *    lights the lamp; from 25 km/h it flashes with a chime, and after 30 s the
+ *    chime gets faster. Once triggered it stays until buckled. No SRS data
+ *    counts as unbuckled (fail-safe).
+ *  - Door ajar (ZCU_DoorStatus 0x260, from the front zone controller): an
+ *    open door or tailgate is shown on the car outline; above 5 km/h it is a
+ *    critical warning with a chime.
+ *  - Hybrid state (VCU_Powertrain): EV, Hybrid (engine helps) or Charging.
  *  - Odometer and trip computer are integrated here from the trusted speed.
  *    The odometer is persisted (write temp file + rename, atomic) so it
  *    survives a crash, a watchdog restart or a reboot.
@@ -56,12 +65,16 @@
 #define SPEED_FRESH_MS  200
 #define TPMS_LOW_BAR    1.9
 #define SECURITY_LAMP_S 10
+#define BELT_SPEED_KMH  25.0 /* belt reminder escalates from this speed  */
+#define BELT_ESCALATE_S 30   /* ... and once more after this many seconds */
+#define DOOR_MOVING_KMH 5.0  /* door ajar becomes critical above this     */
 #define ODO_SAVE_M      100.0 /* persist every 100 m ... */
 #define ODO_SAVE_S      10    /* ... or every 10 s while moving */
 
 static const char *const GEARS[] = {"P", "R", "N", "D"};
 static const char *const MODES[] = {"Eco", "Comfort", "Sport", "?"};
 static const char *const WHEEL[] = {"FL", "FR", "RL", "RR"};
+static const char *const HYBRID[] = {"EV", "Hybrid", "Charging", "?"};
 
 /* ---- Raw inputs, written by the bus thread -------------------------------- */
 static struct {
@@ -84,7 +97,14 @@ static struct {
     int gear, ready;
     double soc, power_kw;
     int range_ev, range_fuel;
+    int hybrid;
     uint64_t vcu_ts;
+    /* SRS_Status 0x250 */
+    int belt_driver, belt_pass, pass_occupied;
+    uint64_t srs_ts;
+    /* ZCU_DoorStatus 0x260: bit 0..3 FL FR RL RR, bit 4 tailgate */
+    int doors;
+    uint64_t door_ts;
     /* VCU_DriveMode 0x234 */
     int mode;
     uint64_t mode_ts;
@@ -107,6 +127,7 @@ static struct {
     int ids_seen;                           /* first IDS snapshot taken */
     uint64_t ids_by_type[ZGW_ALERT_LAST + 1]; /* previous snapshot        */
     uint64_t security_until_ns;
+    uint64_t belt_since_ns; /* belt reminder escalated (speed reached) at */
     char last_alert[24];
 } st;
 
@@ -224,7 +245,18 @@ static void decode(const struct zgw_can_frame *f, uint64_t now)
         in.range_ev = d[2] | (d[3] & 0x03) << 8;
         in.range_fuel = d[3] >> 2 | (d[4] & 0x0F) << 6;
         in.power_kw = (int8_t)d[5];
+        in.hybrid = d[6] & 3;
         in.vcu_ts = now;
+        break;
+    case 0x250:
+        in.belt_driver = d[0] & 1;
+        in.belt_pass = d[0] >> 1 & 1;
+        in.pass_occupied = d[0] >> 2 & 1;
+        in.srs_ts = now;
+        break;
+    case 0x260:
+        in.doors = d[0] & 0x1F;
+        in.door_ts = now;
         break;
     case 0x234:
         in.mode = d[0] & 3;
@@ -269,7 +301,7 @@ static void *bus_thread(void *arg)
 /* ---- Tick: trust decisions, trip computer, JSON frame ----------------------- */
 
 struct jbuf {
-    char buf[1400];
+    char buf[2048];
     int len;
 };
 
@@ -348,6 +380,25 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
         st.trip_km = st.trip_kwh = st.trip_moving_s = 0;
     }
     st.was_ready = ready;
+
+    /* Seat belts: unknown counts as unbuckled. bit 0 driver, bit 1 passenger. */
+    int srs_ok = fresh(in.srs_ts, now, 300);
+    int unbelted = srs_ok ? (!in.belt_driver) | (in.pass_occupied && !in.belt_pass) << 1 : 1;
+    int belt_level = 0;
+    if (!ready || !unbelted) {
+        st.belt_since_ns = 0;
+    } else {
+        if (st.belt_since_ns == 0 && src != NULL && speed >= BELT_SPEED_KMH) {
+            st.belt_since_ns = now;
+        }
+        belt_level = st.belt_since_ns == 0 ? 1
+                     : now - st.belt_since_ns < BELT_ESCALATE_S * ZGW_NS_PER_SEC ? 2 : 3;
+    }
+    /* Doors: only what the zone controller reports; no data, no claim. */
+    int doors = fresh(in.door_ts, now, 300) ? in.doors : 0;
+    int moving = src == NULL || speed >= DOOR_MOVING_KMH; /* unknown speed: assume moving */
+    int door_level = doors == 0 ? 0 : moving ? 2 : 1;
+    int chime = door_level == 2 || belt_level == 3 ? 2 : belt_level == 2 ? 1 : 0;
     if (src != NULL) {
         double km = speed * dt / 3600.0;
         st.odo_km += km;
@@ -370,13 +421,13 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
     jb(j, ",\"rpm\":%.0f", fresh(in.ecm_ts, now, SPEED_FRESH_MS) ? in.rpm : 0.0);
     if (vcu_ok) {
         jb(j, ",\"gear\":\"%s\",\"ready\":%d,\"mode\":\"%s\",\"soc\":%.1f,\"range_ev\":%d,"
-              "\"range_fuel\":%d,\"power_kw\":%.0f",
+              "\"range_fuel\":%d,\"power_kw\":%.0f,\"hybrid\":\"%s\"",
            GEARS[in.gear & 3], in.ready, fresh(in.mode_ts, now, 300) ? MODES[in.mode & 3] : "?",
            in.soc, in.range_ev, in.range_fuel,
-           in.power_kw);
+           in.power_kw, HYBRID[in.hybrid & 3]);
     } else {
         jb(j, ",\"gear\":null,\"ready\":0,\"mode\":null,\"soc\":null,\"range_ev\":null,"
-              "\"range_fuel\":null,\"power_kw\":null");
+              "\"range_fuel\":null,\"power_kw\":null,\"hybrid\":null");
     }
     if (engine_ok) {
         jb(j, ",\"fuel\":%.0f,\"outside\":%.1f,\"coolant\":%.0f", in.fuel, in.outside, in.coolant);
@@ -410,15 +461,17 @@ static void tick(struct jbuf *j, uint64_t now, double dt)
         jb(j, "null");
     }
     jb(j, ",\"kwh_100km\":");
-    if (st.trip_km > 0.2) {
+    if (st.trip_km > 1.0) { /* shorter trips give meaningless figures */
         jb(j, "%.1f", st.trip_kwh / st.trip_km * 100.0);
     } else {
         jb(j, "null");
     }
     int security = now < st.security_until_ns;
     jb(j, "},\"lamps\":{\"ready\":%d,\"brake\":%d,\"abs\":%d,\"tpms\":%d,\"security\":%d,"
-          "\"speed_fault\":%d,\"low_fuel\":%d}",
-       ready, brake, abs_on, low != 0, security, speed_fault, low_fuel);
+          "\"speed_fault\":%d,\"low_fuel\":%d,\"belt\":%d,\"door\":%d}",
+       ready, brake, abs_on, low != 0, security, speed_fault, low_fuel, belt_level, door_level);
+    jb(j, ",\"cabin\":{\"doors\":%d,\"unbelted\":%d,\"srs\":%d,\"chime\":%d}", doors,
+       ready ? unbelted : 0, srs_ok, chime);
     jb(j, ",\"trust\":{\"e2e_rejected\":%llu,\"counter_rejected\":%llu,\"quarantined\":%d,"
           "\"last_alert\":\"%s\"}",
        (unsigned long long)e2e_rej, (unsigned long long)ctr_rej, quarantined,

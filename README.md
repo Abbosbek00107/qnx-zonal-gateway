@@ -41,7 +41,9 @@ harm. This project builds such a gateway on QNX 8.0 and **measures** both.
 * **Instrument cluster on QNX** — `zgw-cluster` decides what the driver may
   see: speed only from an E2E-verified, non-quarantined source (falls back to the
   ESC wheel speeds under attack), stale data shown as `--`, warning lamps (tyre
-  pressure, security, brake, ABS), trip computer and a crash-safe odometer. The
+  pressure, security, brake, ABS), a Euro NCAP-style seat-belt reminder, a
+  door-ajar warning from the zone controller, the hybrid state (EV / Hybrid /
+  Charging), trip computer and a crash-safe odometer. The
   browser cluster ([`host/cluster/`](host/cluster/)) only draws it — it keeps
   running when Android is gone ([docs](docs/cluster.md)).
 * **Android head unit behind a QNX trust boundary** — an Android Automotive app

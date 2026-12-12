@@ -68,6 +68,15 @@
       </div>
     </div>
     <div class="group">
+      <label>Cabin — door and belt switches (toggle)</label>
+      <div class="btns">
+        <button data-post="/api/cabin" data-body='{"toggle":"RL"}'>Rear left door</button>
+        <button data-post="/api/cabin" data-body='{"toggle":"Tailgate"}'>Tailgate</button>
+        <button data-post="/api/cabin" data-body='{"toggle":"driver_belt"}'>Driver belt</button>
+        <button data-post="/api/cabin" data-body='{"toggle":"passenger"}'>Passenger, no belt</button>
+      </div>
+    </div>
+    <div class="group">
       <label>Gateway scheduling</label>
       <div class="btns">
         <button data-post="/api/mode" data-body='{"naive":false}'>Prioritised</button>

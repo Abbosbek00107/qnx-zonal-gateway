@@ -4,7 +4,7 @@ NS_ :
 
 BS_:
 
-BU_: ESC EPS ECM VCU TPMS HVAC AUDIO HU GW RZC IC BCM
+BU_: ESC EPS ECM VCU TPMS SRS ZCU HVAC AUDIO HU GW RZC IC BCM
 
 CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scratch for this project (MIT licence) - not derived from any OEM database. Bus 0 = chassis, 1 = comfort, 2 = rear zone. Byte 6 low nibble = alive counter, byte 7 = E2E checksum on protected messages.";
 
@@ -47,6 +47,7 @@ BO_ 560 VCU_Powertrain: 8 VCU
  SG_ RangeEV : 16|10@1+ (1,0) [0|1000] "km" IC
  SG_ RangeFuel : 26|10@1+ (1,0) [0|1000] "km" IC
  SG_ MotorPower : 40|8@1- (1,0) [-100|127] "kW" IC
+ SG_ HybridMode : 48|2@1+ (1,0) [0|2] "" IC
 
 BO_ 564 VCU_DriveMode: 8 VCU
  SG_ ActiveMode : 0|2@1+ (1,0) [0|2] "" IC,HU
@@ -62,6 +63,18 @@ BO_ 576 TPMS_Status: 8 TPMS
  SG_ TempFR : 40|8@1+ (1,-40) [-40|215] "degC" IC
  SG_ TempRL : 48|8@1+ (1,-40) [-40|215] "degC" IC
  SG_ TempRR : 56|8@1+ (1,-40) [-40|215] "degC" IC
+
+BO_ 592 SRS_Status: 8 SRS
+ SG_ DriverBelt : 0|1@1+ (1,0) [0|1] "" IC
+ SG_ PassengerBelt : 1|1@1+ (1,0) [0|1] "" IC
+ SG_ PassengerOccupied : 2|1@1+ (1,0) [0|1] "" IC
+
+BO_ 608 ZCU_DoorStatus: 8 ZCU
+ SG_ DoorFL : 0|1@1+ (1,0) [0|1] "" IC
+ SG_ DoorFR : 1|1@1+ (1,0) [0|1] "" IC
+ SG_ DoorRL : 2|1@1+ (1,0) [0|1] "" IC
+ SG_ DoorRR : 3|1@1+ (1,0) [0|1] "" IC
+ SG_ Tailgate : 4|1@1+ (1,0) [0|1] "" IC
 
 BO_ 768 HVAC_Status: 8 HVAC
  SG_ CabinTemp : 0|8@1+ (0.5,-10) [-10|50] "degC" HU
@@ -128,6 +141,7 @@ BO_ 880 HU_MediaRequest: 2 HU
  SG_ MediaTrack : 8|8@1+ (1,0) [0|5] "" AUDIO
 
 VAL_ 560 GearLever 0 "P" 1 "R" 2 "N" 3 "D" ;
+VAL_ 560 HybridMode 0 "EV" 1 "Hybrid" 2 "EngineCharging" ;
 VAL_ 564 ActiveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
 VAL_ 880 MediaCommand 1 "Play" 2 "Pause" 3 "Toggle" 4 "Next" 5 "Previous" 6 "Select" ;
 VAL_ 564 RequestResult 0 "None" 1 "Accepted" 2 "NotReady" 3 "BatteryLow" 4 "Braking" ;

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -34,7 +35,7 @@ HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR))
 
 from zgw.dbc import Database  # noqa: E402
-from zgw.target import DBC_PATH, ROOT, target_ip  # noqa: E402
+from zgw.target import DBC_PATH, ROOT, SIM_CONTROL, target_ip  # noqa: E402
 from zgw.wire import BUS_COMFORT, Frame, Sender  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -179,6 +180,26 @@ class Actions:
     def __init__(self, state: State, ip: str) -> None:
         self.state, self.ip = state, ip
         self.sim: subprocess.Popen | None = None
+        self.cabin = {"doors": [], "driver_belt": True, "passenger": False}
+        self._write_cabin()
+
+    def _write_cabin(self) -> None:
+        SIM_CONTROL.write_text(json.dumps(self.cabin))
+
+    def toggle_cabin(self, what: str) -> None:
+        """Open/close a door or (un)buckle a belt in the running simulation."""
+        c = self.cabin
+        if what in ("FL", "FR", "RL", "RR", "Tailgate"):
+            opened = what not in c["doors"]
+            c["doors"] = [d for d in c["doors"] if d != what] + ([what] if opened else [])
+            self.state.event(f"door {what} {'opened' if opened else 'closed'}")
+        elif what == "driver_belt":
+            c["driver_belt"] = not c["driver_belt"]
+            self.state.event(f"driver seat belt {'fastened' if c['driver_belt'] else 'unfastened'}")
+        elif what == "passenger":
+            c["passenger"] = not c["passenger"]
+            self.state.event(f"front passenger {'sits down, not buckled' if c['passenger'] else 'gets out'}")
+        self._write_cabin()
 
     def _env(self) -> dict:
         # Full environment (HOME for the QNX SDK and ssh keys) + the known target.
@@ -305,6 +326,9 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
                 actions.mode(bool(body.get("naive")))
             elif route == "/api/fault" and body.get("kind") in ("crash-ids", "hang-gateway"):
                 actions.fault(body["kind"])
+            elif route == "/api/cabin" and body.get("toggle") in (
+                    "FL", "FR", "RL", "RR", "Tailgate", "driver_belt", "passenger"):
+                actions.toggle_cabin(body["toggle"])
             elif route == "/api/reset":
                 actions.reset()
             else:
@@ -333,6 +357,9 @@ def main() -> None:
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(state, hu, actions))
     server.daemon_threads = True
+    def on_term(*_):  # `kill` / pkill: stop the simulator too, never leave an orphan
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, on_term)
     print(f"ZGW dashboard: http://localhost:{args.port}   (QNX target {ip}, telemetry UDP {TELEMETRY_PORT})")
     try:
         server.serve_forever()

@@ -25,9 +25,13 @@
         <path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/><path d="M12 7v1.5"/></svg>
       <svg class="lamp ico warn" id="l-fuel" viewBox="0 0 24 24"><title>Low fuel</title>
         <path d="M5 20V5h8v15M4 20h10M5 10h8M13 8l3 2v7a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>
+      <svg class="lamp ico" id="l-belt" viewBox="0 0 24 24"><title>Fasten seat belt</title>
+        <circle cx="12" cy="4.5" r="2.2"/><path d="M8 21v-6.5L6.5 9.5 9 8h6l2.5 1.5L16 14.5V21M9 8.5l7 7.5"/></svg>
+      <svg class="lamp ico" id="l-door" viewBox="0 0 24 24"><title>Door open</title>
+        <path d="M3 16h18v-4l-3-4H9l-3 4H3zM6.5 18.5h1M16.5 18.5h1M12 8v8M12 9.5l-6-3.5"/></svg>
     </div>
     <div class="gearbox" id="gears"><b>P</b><b>R</b><b>N</b><b>D</b></div>
-    <div class="cond"><span id="clock">--:--</span><span id="outside">-- °C</span><span class="mode" id="mode">--</span></div>
+    <div class="cond"><span id="clock">--:--</span><span id="outside">-- °C</span><span class="hyb" id="hyb" title="Hybrid drive state">--</span><span class="mode" id="mode">--</span></div>
   </header>
 
   <main>
@@ -69,7 +73,7 @@
 
     <!-- tyres -->
     <section class="panel tyres">
-      <h2>Tyres <span id="tyre-temp"></span></h2>
+      <h2>Tyres &amp; doors <span id="tyre-temp"></span></h2>
       <div class="car">
         <svg viewBox="0 0 120 220" class="outline" aria-hidden="true">
           <rect x="22" y="12" width="76" height="196" rx="30"/>
@@ -78,6 +82,12 @@
           <rect class="tyre" id="w-FR" x="98" y="44" width="12" height="34" rx="5"/>
           <rect class="tyre" id="w-RL" x="10" y="146" width="12" height="34" rx="5"/>
           <rect class="tyre" id="w-RR" x="98" y="146" width="12" height="34" rx="5"/>
+          <!-- doors: hinge at the front edge, swing outwards when open -->
+          <line class="door" id="d-FL" x1="22" y1="84" x2="22" y2="122" data-hinge="22 84" data-swing="40"/>
+          <line class="door" id="d-FR" x1="98" y1="84" x2="98" y2="122" data-hinge="98 84" data-swing="-40"/>
+          <line class="door" id="d-RL" x1="22" y1="126" x2="22" y2="160" data-hinge="22 126" data-swing="40"/>
+          <line class="door" id="d-RR" x1="98" y1="126" x2="98" y2="160" data-hinge="98 126" data-swing="-40"/>
+          <line class="door" id="d-Tailgate" x1="42" y1="208" x2="78" y2="208" data-hinge="60 200" data-swing="0"/>
         </svg>
         <div class="p fl" id="p-FL">--</div><div class="p fr" id="p-FR">--</div>
         <div class="p rl" id="p-RL">--</div><div class="p rr" id="p-RR">--</div>
@@ -98,7 +108,7 @@
       <span><b id="fuel">--</b>%</span><span class="km"><b id="r-fuel">--</b> km</span>
     </div>
     <div class="total"><small>Total range</small><b id="r-total">--</b> km</div>
-    <div class="qnx" id="qnx">QNX · zgw-cluster</div>
+    <div class="qnx" id="qnx">QNX · zgw-cluster<br><span id="sound">click for chime sound</span></div>
   </footer>
 
   <div id="banner"></div>
