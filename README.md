@@ -136,6 +136,16 @@ Reproduce the measurements: `scripts/bench.sh` (latency, prioritised vs naive) a
 the attack scenarios in [docs/results.md](docs/results.md). Full environment setup:
 [docs/dev-environment.md](docs/dev-environment.md).
 
+## Codelab
+
+[Build a Virtual CAN Bus Driver on QNX 8.0](codelab/qnx-can-resource-manager.md) is a
+step-by-step tutorial for a teaching-sized version of `devc-vcan`:
+[`codelab/minican/minican.c`](codelab/minican/minican.c), about 300 lines. It covers path
+space, per-open OCBs, blocking reads with deferred replies, unblock handling,
+caller-uid access control and dropping root. It is written in the
+[QNX codelabs](https://github.com/qnx/codelabs) format, and every output in it was
+captured on a QNX 8.0 target.
+
 ## Data and licensing
 
 The demo vehicle network (DBC, simulator) was designed from scratch for this
