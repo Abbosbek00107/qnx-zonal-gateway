@@ -167,7 +167,7 @@ class MediaPage(host: Host) : Page(host) {
             val info = ctx.column()
             info.addView(title, ctx.lp(top = 20))
             info.addView(artist, ctx.lp(top = 4))
-            info.addView(ctx.label("Simulated playback  ·  source and volume go to the audio ECU on QNX", 12f, Pal.muted), ctx.lp(top = 14))
+            info.addView(ctx.label("Player runs in the audio ECU on QNX  ·  this screen only sends commands", 12f, Pal.muted), ctx.lp(top = 14))
             top.addView(info, ctx.lp(0, weight = 1f))
             addView(top, ctx.lp(top = 10))
             addView(progress, ctx.lp(top = 18))

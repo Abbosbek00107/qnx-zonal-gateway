@@ -27,6 +27,7 @@
  *   DRIVE mode=eco|comfort|sport         -> request; the VCU decides (STATE drive)
  *   BODY [auto_lights=0|1] [drl=0|1] [welcome=0|1] [ambient=0..10]
  *        [auto_lock=0|1] [mirror_fold=0|1] [child_lock=0|1] [dimmer=1..10]
+ *   MEDIA play|pause|toggle|next|prev|track=0..5 -> the audio ECU's player
  *   RAW <id>#<hex>                       -> only 310/330
  *   PING                                 -> PONG
  *   pushed: STATE {"speed":..,"hvac":{..},"audio":{..},"drive":{..},"gw":{..},"ids":{..},
@@ -68,6 +69,7 @@ static struct {
     double cabin_c, target_c;
     int fan, ac, recirc, mode, compressor_w;
     int volume, mute, comp, source, effective, bass, treble;
+    int track, playing, position_ds; /* media player, owned by the audio ECU */
     uint64_t hvac_ts, audio_ts;
     int drive_mode, drive_result, drive_count; /* VCU_DriveMode 0x234 */
     uint64_t drive_ts;
@@ -318,6 +320,36 @@ static void cmd_body(struct client *c, char *args)
                 dim);
 }
 
+/* The media player lives in the audio ECU; the head unit sends commands and
+ * shows the track and position the ECU reports in AUDIO_Status. */
+static void cmd_media(struct client *c, char *args)
+{
+    static const char *const names[] = {"play", "pause", "toggle", "next", "prev"};
+    uint8_t d[2] = {0, 0};
+    int track = -1, err = 0;
+    char *save, *tok = strtok_r(args, " ", &save);
+    if (tok != NULL && strtok_r(NULL, " ", &save) == NULL) {
+        for (int i = 0; i < 5; i++) {
+            if (strcmp(tok, names[i]) == 0) {
+                d[0] = (uint8_t)(i + 1);
+            }
+        }
+        if (d[0] == 0 && kv_int(tok, "track", 0, 5, &track, &err) && !err) {
+            d[0] = 6;
+            d[1] = (uint8_t)track;
+        }
+    }
+    if (d[0] == 0) {
+        client_send(c, "ERR MEDIA expected play|pause|toggle|next|prev|track=0..5");
+        return;
+    }
+    if (send_frame(0x370, d, 2) != 0) {
+        client_send(c, "ERR MEDIA bus write failed");
+        return;
+    }
+    client_send(c, "OK MEDIA %s", tok);
+}
+
 /* Drive mode is a powertrain function: the head unit may only *request* it.
  * The request (0x340) crosses to the chassis bus through the gateway's request
  * route, and the VCU accepts or refuses it - the answer comes back in STATE. */
@@ -440,6 +472,8 @@ static void handle_line(struct client *c, char *line)
         cmd_drive(c, args);
     } else if (strcmp(line, "BODY") == 0) {
         cmd_body(c, args);
+    } else if (strcmp(line, "MEDIA") == 0) {
+        cmd_media(c, args);
     } else if (strcmp(line, "RAW") == 0) {
         cmd_raw(c, args);
     } else {
@@ -534,6 +568,9 @@ static void *bus_thread(void *arg)
                 veh.effective = d[2];
                 veh.bass = (int8_t)d[3];
                 veh.treble = (int8_t)d[4];
+                veh.track = d[5] & 0x0F;
+                veh.playing = d[5] >> 7 & 1;
+                veh.position_ds = d[6] | d[7] << 8;
                 veh.audio_ts = now;
                 break;
             case 0x230: /* VCU_Powertrain, forwarded by the gateway */
@@ -585,7 +622,7 @@ static void *bus_thread(void *arg)
 /* Build and push the STATE line to every client; called on the timer pulse. */
 static void push_state(void)
 {
-    char js[1900];
+    char js[2048];
     int n = 0;
     uint64_t now = zgw_now_ns();
 #define J(...) n += snprintf(js + n, n < (int)sizeof(js) ? sizeof(js) - (size_t)n : 0, __VA_ARGS__)
@@ -610,8 +647,10 @@ static void push_state(void)
     }
     J(",\"audio\":");
     if (audio_ok) {
-        J("{\"vol\":%d,\"mute\":%d,\"comp\":%d,\"src\":%d,\"eff\":%d,\"bass\":%d,\"treble\":%d}",
-          veh.volume, veh.mute, veh.comp, veh.source, veh.effective, veh.bass, veh.treble);
+        J("{\"vol\":%d,\"mute\":%d,\"comp\":%d,\"src\":%d,\"eff\":%d,\"bass\":%d,\"treble\":%d,"
+          "\"track\":%d,\"playing\":%d,\"pos\":%.1f}",
+          veh.volume, veh.mute, veh.comp, veh.source, veh.effective, veh.bass, veh.treble,
+          veh.track, veh.playing, veh.position_ds / 10.0);
     } else {
         J("null");
     }

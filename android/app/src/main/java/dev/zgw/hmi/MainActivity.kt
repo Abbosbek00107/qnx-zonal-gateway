@@ -30,7 +30,7 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
     override var state: VehicleState? = null
         private set
     override lateinit var drive: DriveController
-    override val media = MediaModel()
+    override val media = MediaModel { client.send(it) }
 
     private lateinit var pages: List<Page>
     private lateinit var status: StatusBar
@@ -194,6 +194,7 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
         dock.onState(state)
         dim.alpha = state.body?.let { (10 - it.dimmer.coerceIn(1, 10)) * 0.05f } ?: 0f
         drive.onState(state.drive)
+        media.onState(state.audio)
         pages.forEach { it.onState(state) }
     }
 }

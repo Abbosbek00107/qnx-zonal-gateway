@@ -124,7 +124,9 @@ data class VehicleState(
     data class Hvac(val cabin: Double, val target: Double, val fan: Int, val ac: Boolean,
                     val recirc: Boolean, val mode: Int, val compressorW: Int)
     data class Audio(val vol: Int, val mute: Boolean, val comp: Boolean, val src: Int,
-                     val eff: Int, val bass: Int, val treble: Int)
+                     val eff: Int, val bass: Int, val treble: Int,
+                     /** media player in the audio ECU */
+                     val track: Int, val playing: Boolean, val pos: Double)
     /** VCU_DriveMode: active mode 0 Eco / 1 Comfort / 2 Sport, result of the last request. */
     data class Drive(val mode: Int, val result: Int, val count: Int)
     data class Vehicle(val gear: String, val ready: Boolean, val soc: Double, val rangeEv: Int,
@@ -158,7 +160,8 @@ data class VehicleState(
                 },
                 audio = a?.let {
                     Audio(it.getInt("vol"), it.getInt("mute") == 1, it.getInt("comp") == 1,
-                          it.getInt("src"), it.getInt("eff"), it.getInt("bass"), it.getInt("treble"))
+                          it.getInt("src"), it.getInt("eff"), it.getInt("bass"), it.getInt("treble"),
+                          it.optInt("track"), it.optInt("playing") == 1, it.optDouble("pos", 0.0))
                 },
                 drive = dr?.let { Drive(it.getInt("mode"), it.getInt("result"), it.getInt("count")) },
                 vehicle = v?.let {

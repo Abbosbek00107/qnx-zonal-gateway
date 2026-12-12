@@ -74,10 +74,13 @@ class DriveController(private val send: (String) -> Unit) {
 }
 
 /**
- * Demo media player.  Playback is simulated (the emulator runs without audio);
- * source and volume are real commands to the audio ECU on QNX.
+ * Media player mirror.  The player itself runs in the audio ECU on QNX: track,
+ * play/pause and position come from AUDIO_Status (STATE "audio"), and the
+ * buttons only send MEDIA commands through the bridge.  The library (titles,
+ * cover colours) is head-unit metadata; the ECU knows the same six tracks by
+ * index and length.
  */
-class MediaModel {
+class MediaModel(private val send: (String) -> Unit) {
     data class Track(val title: String, val artist: String, val seconds: Int, val colors: IntArray)
 
     val library = listOf(
@@ -92,39 +95,31 @@ class MediaModel {
         private set
     var playing = false
         private set
-    var position = 0.0 // seconds
+    var position = 0.0 // seconds, as reported by the ECU
+        private set
+    /** false while the audio ECU is silent: the player shows nothing it cannot confirm. */
+    var online = false
         private set
     val track get() = library[index]
     private val listeners = mutableListOf<() -> Unit>()
-    private val main = Handler(Looper.getMainLooper())
 
     fun listen(l: () -> Unit) { listeners += l }
     private fun changed() = listeners.forEach { it() }
 
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!playing) return
-            position += 0.5
-            if (position >= track.seconds) next() else changed()
-            main.postDelayed(this, 500)
-        }
-    }
+    fun toggle() = send("MEDIA toggle")
+    fun select(i: Int) = send("MEDIA track=${i.mod(library.size)}")
+    fun next() = send("MEDIA next")
+    fun prev() = send("MEDIA prev")
 
-    fun toggle() {
-        playing = !playing
-        main.removeCallbacks(tick)
-        if (playing) main.postDelayed(tick, 500)
+    fun onState(a: VehicleState.Audio?) {
+        val on = a != null
+        val i = a?.track?.coerceIn(0, library.size - 1) ?: index
+        val p = a?.playing ?: false
+        val pos = a?.pos ?: position
+        if (on == online && i == index && p == playing && pos == position) return
+        online = on; index = i; playing = p; position = pos
         changed()
     }
-
-    fun select(i: Int) {
-        index = i.mod(library.size)
-        position = 0.0
-        if (!playing) toggle() else changed()
-    }
-
-    fun next() = select(index + 1)
-    fun prev() = if (position > 3) { position = 0.0; changed() } else select(index - 1)
 
     companion object {
         fun mmss(s: Double) = "%d:%02d".format(s.toInt() / 60, s.toInt() % 60)

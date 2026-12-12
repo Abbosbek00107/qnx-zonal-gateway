@@ -82,7 +82,7 @@ used: [docs/qnx-evidence.md](docs/qnx-evidence.md) · measurements:
 | `zgw-gateway` | [`src/zgw-gateway/`](src/zgw-gateway/) | Routing core: priority-separated safety/comfort paths, firewall, quarantine, control API |
 | `zgw-ids` | [`src/zgw-ids/`](src/zgw-ids/) | Intrusion detection and response policy |
 | `zgw-watchdog` | [`src/zgw-watchdog/`](src/zgw-watchdog/) | Service launcher and supervisor (crash + hang recovery) |
-| `zgw-comfort` | [`src/zgw-comfort/`](src/zgw-comfort/) | HVAC + audio ECU simulation (timer-pulse driven) |
+| `zgw-comfort` | [`src/zgw-comfort/`](src/zgw-comfort/) | HVAC, audio/media player and body controller simulation (timer-pulse driven) |
 | `zgw-telemetry` | [`src/zgw-telemetry/`](src/zgw-telemetry/) | Low-priority state publisher for the dashboard |
 | `zgw-cluster` | [`src/zgw-cluster/`](src/zgw-cluster/) | Instrument-cluster service: trusted speed source, freshness, warning lamps, trip computer, persistent odometer ([docs](docs/cluster.md)) |
 | `zgw-hmi-bridge` | [`src/zgw-hmi-bridge/`](src/zgw-hmi-bridge/) | Trust boundary for an Android head unit: semantic TCP API, allowlist, rate limit, IDS reporting ([docs](docs/hmi-bridge.md)) |

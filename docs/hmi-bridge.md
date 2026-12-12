@@ -39,12 +39,14 @@ AUDIO [vol=0..40] [mute=0|1] [comp=0|1] [src=0..7] [bass=-10..10] [treble=-10..1
 DRIVE mode=eco|comfort|sport -> OK DRIVE requested <mode>  (the VCU decides, see STATE drive)
 BODY [auto_lights=0|1] [drl=0|1] [welcome=0|1] [ambient=0..10] [auto_lock=0|1]
      [mirror_fold=0|1] [child_lock=0|1] [dimmer=1..10]   -> OK BODY ...  (HU_BodyRequest 0x360 to the BCM)
+MEDIA play|pause|toggle|next|prev|track=0..5             -> OK MEDIA ...  (HU_MediaRequest 0x370 to the audio ECU)
 RAW <id>#<hex>               -> only 310 / 330
 PING                         -> PONG
 
 STATE {"speed":30.9,
        "hvac":{"cabin":24.5,"target":21.0,"fan":4,"ac":1,"recirc":0,"mode":0,"comp_w":1500},
-       "audio":{"vol":14,"mute":0,"comp":1,"src":1,"eff":15,"bass":0,"treble":0},
+       "audio":{"vol":14,"mute":0,"comp":1,"src":1,"eff":15,"bass":0,"treble":0,
+                "track":2,"playing":1,"pos":41.3},
        "drive":{"mode":2,"result":1,"count":3},
        "vehicle":{"gear":"D","ready":1,"soc":69.0,"range_ev":114,"range_fuel":366},
        "tpms":[2.32,2.32,2.42,2.42],
@@ -73,6 +75,16 @@ builds `HU_BodyRequest` (0x360) itself. The BCM reports its state in
 
 The app never keeps a setting locally. A switch moves only when the ECU
 reports the new state.
+
+## Media player
+
+The player runs in the audio ECU (`zgw-comfort`), not in the app. `MEDIA`
+becomes `HU_MediaRequest` (0x370: command, track). The ECU keeps the track,
+play/pause state and position and moves to the next track when one ends. It
+reports them in bytes 5–7 of `AUDIO_Status` (0x320), which come back as
+`track`, `playing` and `pos` (seconds) in `STATE` `audio`. The app holds only
+the titles and cover colours of the six demo tracks. When the audio ECU goes
+silent, the player shows that instead of a position.
 
 ## Drive mode: a request that crosses domains
 

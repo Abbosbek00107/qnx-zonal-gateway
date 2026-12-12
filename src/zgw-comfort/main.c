@@ -7,6 +7,7 @@
  *   receives  HU_HvacRequest  0x310   from the head unit (dashboard)
  *             HU_AudioRequest 0x330   from the head unit
  *             HU_BodyRequest  0x360   from the head unit (lighting, locks)
+ *             HU_MediaRequest 0x370   from the head unit (play, pause, next, track)
  *             ECM_Vehicle     0x200   vehicle speed, forwarded by the gateway
  *             ECM_Engine      0x210   outside temperature, forwarded by the gateway
  *   sends     HVAC_Status     0x300   every 100 ms
@@ -17,6 +18,10 @@
  * running lights, welcome light, ambient light level, auto-lock, mirror
  * folding, child lock, display dimmer) and acts on them: with auto-lock the doors lock above
  * 15 km/h and unlock in P.
+ *
+ * The audio ECU also owns the media player: track, play/pause and position
+ * live here and are reported in AUDIO_Status, the head unit only sends
+ * commands and draws what the ECU reports.
  *
  * The HVAC model moves the cabin temperature towards the set point depending
  * on fan level, A/C and outside temperature; the amplifier raises the volume
@@ -64,6 +69,7 @@ static struct {
     double compressor_w;
     /* audio */
     int volume, mute, speed_comp, source, bass, treble;
+    int track, playing, position_ds; /* media player, position in 0.1 s */
     /* inputs from the chassis domain */
     double speed_kmh;
     uint64_t speed_ts;
@@ -86,6 +92,13 @@ static struct {
 
 enum { DRIVE_NONE, DRIVE_ACCEPTED, DRIVE_NOT_READY, DRIVE_BATTERY_LOW, DRIVE_BRAKING };
 static const char *const MODE_NAME[] = {"Eco", "Comfort", "Sport"};
+
+/* Track lengths of the head unit's demo library, in seconds.  The ECU needs
+ * them to move on to the next track at the end. */
+static const int TRACK_S[] = {222, 245, 198, 271, 178, 312};
+#define N_TRACKS (int)(sizeof(TRACK_S) / sizeof(TRACK_S[0]))
+
+enum { MEDIA_PLAY = 1, MEDIA_PAUSE, MEDIA_TOGGLE, MEDIA_NEXT, MEDIA_PREV, MEDIA_SELECT };
 
 static int fd, fd_chassis;
 
@@ -118,6 +131,33 @@ static void handle(const struct zgw_can_frame *f)
         st.treble = clampi((int8_t)d[3], -10, 10);
         printf("audio: vol %d mute %d src %d bass %d treble %d comp %d\n", st.volume, st.mute,
                st.source, st.bass, st.treble, st.speed_comp);
+        break;
+    case 0x370: /* HU_MediaRequest */
+        switch (d[0]) {
+        case MEDIA_PLAY: st.playing = 1; break;
+        case MEDIA_PAUSE: st.playing = 0; break;
+        case MEDIA_TOGGLE: st.playing = !st.playing; break;
+        case MEDIA_NEXT:
+            st.track = (st.track + 1) % N_TRACKS;
+            st.position_ds = 0;
+            break;
+        case MEDIA_PREV: /* like every player: restart first, then go back */
+            if (st.position_ds <= 30) {
+                st.track = (st.track + N_TRACKS - 1) % N_TRACKS;
+            }
+            st.position_ds = 0;
+            break;
+        case MEDIA_SELECT:
+            if (d[1] < N_TRACKS) {
+                st.track = d[1];
+                st.position_ds = 0;
+                st.playing = 1;
+            }
+            break;
+        default:
+            break;
+        }
+        printf("media: cmd %d -> track %d %s\n", d[0], st.track, st.playing ? "playing" : "paused");
         break;
     case 0x360: /* HU_BodyRequest */
         st.lights = d[0] & 0x07;
@@ -233,6 +273,16 @@ static void tick(void)
     f[1].data[2] = (uint8_t)clampi(effective, 0, 63);
     f[1].data[3] = (uint8_t)(int8_t)st.bass;
     f[1].data[4] = (uint8_t)(int8_t)st.treble;
+    if (st.playing) {
+        st.position_ds += TICK_MS / 100;
+        if (st.position_ds >= TRACK_S[st.track] * 10) {
+            st.track = (st.track + 1) % N_TRACKS;
+            st.position_ds = 0;
+        }
+    }
+    f[1].data[5] = (uint8_t)(st.track | st.playing << 7);
+    f[1].data[6] = (uint8_t)(st.position_ds & 0xFF);
+    f[1].data[7] = (uint8_t)(st.position_ds >> 8);
 
     /* BCM: auto-lock above 15 km/h, unlock in P */
     if (st.convenience & 1) {
@@ -299,7 +349,7 @@ int main(int argc, char **argv)
     pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd);
     pthread_create(&tid, NULL, rx_thread, (void *)(intptr_t)fd_chassis);
 
-    printf("zgw-comfort %s: HVAC + audio + BCM on vcan1, VCU drive mode on vcan0 (prio %d)\n",
+    printf("zgw-comfort %s: HVAC + audio/media + BCM on vcan1, VCU drive mode on vcan0 (prio %d)\n",
            ZGW_VERSION, prio);
     fflush(stdout);
 

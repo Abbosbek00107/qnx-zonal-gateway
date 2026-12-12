@@ -87,6 +87,9 @@ BO_ 800 AUDIO_Status: 8 AUDIO
  SG_ EffectiveVolume : 16|6@1+ (1,0) [0|63] "" HU
  SG_ Bass : 24|8@1- (1,0) [-10|10] "dB" HU
  SG_ Treble : 32|8@1- (1,0) [-10|10] "dB" HU
+ SG_ MediaTrack : 40|4@1+ (1,0) [0|5] "" HU
+ SG_ MediaPlaying : 47|1@1+ (1,0) [0|1] "" HU
+ SG_ MediaPosition : 48|16@1+ (0.1,0) [0|6553.5] "s" HU
 
 BO_ 832 HU_DriveModeRequest: 1 HU
  SG_ RequestedMode : 0|2@1+ (1,0) [0|2] "" VCU
@@ -120,8 +123,13 @@ BO_ 816 HU_AudioRequest: 8 HU
  SG_ Bass : 16|8@1- (1,0) [-10|10] "dB" AUDIO
  SG_ Treble : 24|8@1- (1,0) [-10|10] "dB" AUDIO
 
+BO_ 880 HU_MediaRequest: 2 HU
+ SG_ MediaCommand : 0|8@1+ (1,0) [1|6] "" AUDIO
+ SG_ MediaTrack : 8|8@1+ (1,0) [0|5] "" AUDIO
+
 VAL_ 560 GearLever 0 "P" 1 "R" 2 "N" 3 "D" ;
 VAL_ 564 ActiveMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
+VAL_ 880 MediaCommand 1 "Play" 2 "Pause" 3 "Toggle" 4 "Next" 5 "Previous" 6 "Select" ;
 VAL_ 564 RequestResult 0 "None" 1 "Accepted" 2 "NotReady" 3 "BatteryLow" 4 "Braking" ;
 VAL_ 832 RequestedMode 0 "Eco" 1 "Comfort" 2 "Sport" ;
 VAL_ 768 AirMode 0 "Face" 1 "Feet" 2 "Face+Feet" 3 "Defrost" ;
