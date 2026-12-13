@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import signal
 import socket
@@ -170,7 +171,12 @@ class HeadUnit:
         msg = self.db[msg_name]
         for k, v in values.items():
             if k in target and k in msg.signals:
-                target[k] = float(v)
+                try:
+                    f = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(f):
+                    target[k] = f
         self.sender.send([Frame(cid, msg.encode(target), bus=BUS_COMFORT)])
         return dict(target)
 
@@ -181,11 +187,15 @@ class Actions:
     def __init__(self, state: State, ip: str) -> None:
         self.state, self.ip = state, ip
         self.sim: subprocess.Popen | None = None
+        self.sim_lock = threading.Lock()  # two quick clicks must not start two simulators
         self.cabin = dict(CABIN_DEFAULT, doors=[])
         self._write_cabin()
 
     def _write_cabin(self) -> None:
-        SIM_CONTROL.write_text(json.dumps(self.cabin))
+        # temp file + rename: the simulator never reads a half-written file
+        tmp = SIM_CONTROL.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.cabin))
+        os.replace(tmp, SIM_CONTROL)
 
     def toggle_cabin(self, what: str) -> None:
         """Open/close a door or (un)buckle a belt in the running simulation."""
@@ -228,13 +238,21 @@ class Actions:
         return self.sim is not None and self.sim.poll() is None
 
     def set_sim(self, on: bool, leak: str | None = None) -> None:
+        with self.sim_lock:
+            self._set_sim(on, leak)
+
+    def _set_sim(self, on: bool, leak: str | None) -> None:
         if on and leak and self.sim_running():  # restart the drive with a slow puncture
             self.sim.terminate()
-            self.sim.wait(timeout=3)
+            try:
+                self.sim.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.sim.kill()
+                self.sim.wait()
         if on and not self.sim_running():
             extra = ["--leak", leak] if leak else []
             self.sim = self._bg([sys.executable, str(HOST_DIR / "replay" / "zgw_replay.py"),
-                                 "--target", self.ip, "sim", *extra])
+                                 "--target", self.ip, "sim", "--control", *extra])
             self.state.event(f"vehicle simulator started{f' (slow puncture {leak})' if leak else ''}")
         elif not on and self.sim_running():
             self.sim.terminate()
@@ -252,6 +270,8 @@ class Actions:
         self.state.event(f"attack '{name}' for 5 s")
 
     def load(self, seconds: int, prio: int) -> None:
+        seconds = max(1, min(seconds, 30))  # a demo overload, not a way to lock up the target
+        prio = max(1, min(prio, 30))
         self._target(f"nohup /data/zgw/bin/zgw-load -p {prio} -d {seconds} >/dev/null 2>&1 </dev/null &")
         self.state.event(f"CPU overload: all cores busy at FIFO {prio} for {seconds} s")
 
@@ -323,6 +343,8 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
             except ValueError:
                 return self._json({"error": "bad json"}, HTTPStatus.BAD_REQUEST)
             route = self.path.rstrip("/")
@@ -334,7 +356,11 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
             elif route == "/api/attack" and body.get("name") in ATTACKS:
                 actions.attack(body["name"])
             elif route == "/api/load":
-                actions.load(int(body.get("seconds", 15)), int(body.get("prio", 20)))
+                try:
+                    seconds, prio = int(body.get("seconds", 15)), int(body.get("prio", 20))
+                except (TypeError, ValueError):
+                    return self._json({"error": "bad numbers"}, HTTPStatus.BAD_REQUEST)
+                actions.load(seconds, prio)
             elif route == "/api/mode":
                 actions.mode(bool(body.get("naive")))
             elif route == "/api/fault" and body.get("kind") in ("crash-ids", "hang-gateway"):
@@ -355,6 +381,8 @@ def make_handler(state: State, hu: HeadUnit, actions: Actions):
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--bind", default="127.0.0.1",
+                   help="listen address (default 127.0.0.1: the buttons start attacks, keep them local)")
     p.add_argument("--target", help="QNX target IP (default: auto-detect)")
     p.add_argument("--no-sim", action="store_true", help="don't start the vehicle simulator")
     args = p.parse_args()
@@ -366,16 +394,17 @@ def main() -> None:
     actions = Actions(state, ip)
 
     threading.Thread(target=telemetry_listener, args=(state, hu), daemon=True).start()
-    if not args.no_sim:
-        actions.set_sim(True)
-
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(state, hu, actions))
+    # bind first: if the port is taken we stop here, before a simulator is started
+    server = ThreadingHTTPServer((args.bind, args.port), make_handler(state, hu, actions))
     server.daemon_threads = True
+
     def on_term(*_):  # `kill` / pkill: stop the simulator too, never leave an orphan
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, on_term)
     print(f"ZGW dashboard: http://localhost:{args.port}   (QNX target {ip}, telemetry UDP {TELEMETRY_PORT})")
     try:
+        if not args.no_sim:
+            actions.set_sim(True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass

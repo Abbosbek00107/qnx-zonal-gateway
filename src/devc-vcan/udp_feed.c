@@ -10,6 +10,14 @@
  * Datagram format: struct zgw_wire_hdr + count * struct zgw_wire_frame
  * (big-endian, see zgw/can.h).  Malformed datagrams are counted and dropped.
  *
+ * The feed stands for the physical CAN wire (the host tools are the other ECUs
+ * and the attacker with a bus tap), so it must not become a side door for
+ * processes on this target: the bus ACL is enforced on open(), and a local
+ * process that could simply sendto() this port would get around it. Only
+ * datagrams from one configured sender address (the host, -s) are accepted;
+ * anything else - loopback, the target's own addresses, other peers - is
+ * counted and dropped.
+ *
  * SPDX-License-Identifier: MIT
  */
 #include <arpa/inet.h>
@@ -25,7 +33,8 @@
 
 #include "vcan.h"
 
-static uint64_t bad_datagrams;
+static uint64_t bad_datagrams, foreign_datagrams;
+static struct in_addr allowed_src; /* INADDR_ANY = accept every sender */
 
 static size_t decode(const uint8_t *buf, size_t len, struct zgw_can_frame *out)
 {
@@ -67,13 +76,25 @@ static void *udp_thread(void *arg)
     struct zgw_can_frame frames[ZGW_WIRE_MAX_FRAMES];
 
     for (;;) {
-        ssize_t len = recv(sock, buf, sizeof(buf), 0);
+        struct sockaddr_in from;
+        socklen_t fromlen = sizeof(from);
+        ssize_t len = recvfrom(sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fromlen);
         if (len < 0) {
             if (errno == EINTR) {
                 continue;
             }
             perror("udp-feed: recv");
             return NULL;
+        }
+        if (allowed_src.s_addr != htonl(INADDR_ANY) && from.sin_addr.s_addr != allowed_src.s_addr) {
+            if (foreign_datagrams++ % 1000 == 0) { /* first one, then every 1000th */
+                char a[INET_ADDRSTRLEN];
+                inet_ntop(AF_INET, &from.sin_addr, a, sizeof(a));
+                fprintf(stderr, "devc-vcan: DENIED udp feed datagram from %s (only the host may "
+                                "inject, %llu refused)\n", a,
+                        (unsigned long long)foreign_datagrams);
+            }
+            continue;
         }
         size_t n = decode(buf, (size_t)len, frames);
         if (n == 0) {
@@ -84,8 +105,14 @@ static void *udp_thread(void *arg)
     }
 }
 
-int vcan_udp_start(uint16_t port, int priority)
+int vcan_udp_start(uint16_t port, int priority, const char *source)
 {
+    if (strcmp(source, "any") == 0) {
+        allowed_src.s_addr = htonl(INADDR_ANY);
+    } else if (inet_pton(AF_INET, source, &allowed_src) != 1) {
+        fprintf(stderr, "udp-feed: bad sender address %s\n", source);
+        return -1;
+    }
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock == -1) {
         perror("udp-feed: socket");

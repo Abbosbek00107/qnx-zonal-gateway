@@ -57,6 +57,7 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
 
     override fun onStart() { super.onStart(); client.start(); tickClock() }
     override fun onStop() { client.stop(); main.removeCallbacksAndMessages(null); super.onStop() }
+    override fun onDestroy() { client.release(); super.onDestroy() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -181,6 +182,11 @@ class MainActivity : Activity(), BridgeClient.Listener, Host {
     override fun onConnection(connected: Boolean, info: String) {
         status.onConnection(connected)
         pages.forEach { it.onConnection(connected, info) }
+        val last = state
+        if (!connected && last != null) { // link lost: show "no data", never the last values
+            onState(last.copy(speed = null, hvac = null, audio = null, drive = null, vehicle = null,
+                              tpms = null, body = null, gw = null, idsAlerts = null, idsHmi = null))
+        }
     }
 
     override fun onReply(line: String) {

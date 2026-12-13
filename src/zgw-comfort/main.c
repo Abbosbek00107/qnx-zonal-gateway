@@ -27,15 +27,19 @@
  * every door, switch the hazard lights on and mute the audio (room for the
  * emergency call). The crash signal is checked by this receiver before it
  * acts (end-to-end): valid checksum, alive counter advancing by exactly one,
- * crash set in 2 consecutive frames, and plausibility - the car must have
- * been moving (> 5 km/h) within the last 2 s. A "crash" reported for a
- * parked car is how a thief would try to open it: it is refused, the doors
- * stay locked, and the BCM reports a PLAUSIBILITY alert to the IDS.
+ * crash set in 2 consecutive frames, and plausibility - the car must be in
+ * use: READY on, or moving (> 5 km/h) within the last 2 s. A "crash" reported
+ * for a parked car (READY off, standing) is how a thief would try to open it:
+ * it is refused, the doors stay locked, and the BCM reports a PLAUSIBILITY
+ * alert to the IDS.
  * The state is latched until the next key cycle (READY off -> on).
  * Response time - from the first crash frame on the chassis bus to the
  * unlock command on the comfort bus - is measured and reported in
  * BCM_Status. The chassis copy of 0x050 is used ONLY as that timestamp;
- * the decision uses the copy the gateway forwarded.
+ * the decision uses the copy the gateway forwarded, and a crash that never
+ * appeared on the chassis bus (written straight onto the comfort bus) is
+ * ignored. "Moving" for the plausibility check comes from E2E-valid speed
+ * frames on the chassis bus only.
  *
  * The audio ECU also owns the media player: track, play/pause and position
  * live here and are reported in AUDIO_Status, the head unit only sends
@@ -184,7 +188,15 @@ static int crash_input(const struct zgw_can_frame *f, uint64_t now, char *why, s
     if (st.crash_active || ++st.crash_debounce < CRASH_DEBOUNCE) {
         return 0;
     }
-    if (now > st.moving_until_ns) {
+    if (st.crash_first_ts == 0) { /* never seen on the chassis bus: not from the airbag unit */
+        st.crash_debounce = 0;
+        snprintf(why, n, "crash frame only on the comfort bus ignored");
+        return -1;
+    }
+    /* A car in use - READY on (the driver is in it, e.g. hit from behind while
+     * waiting at a light), or still moving - can crash. A parked car (READY off,
+     * not moving) cannot: that is the thief's "crash". */
+    if (!st.ready && now > st.moving_until_ns) {
         st.crash_debounce = 0;
         snprintf(why, n, "crash reported for a parked car - doors stay locked");
         return -1;
@@ -204,8 +216,20 @@ static void handle(const struct zgw_can_frame *f, int from_comfort)
     int crash = 0;
     char why[96] = "";
     struct zgw_can_frame bcm;
+    /* Every input is taken from the one bus it belongs to. The VCU function is a
+     * chassis node: its inputs (and the drive-mode request, which reaches the
+     * chassis only through the gateway's checked request route) are never taken
+     * from the comfort bus, where any comfort node could write them. The body and
+     * comfort ECUs use the copies the gateway forwarded. */
+    uint32_t id = zgw_can_id(f);
+    int chassis_only = id == 0x230 || id == 0x100 || id == 0x340;
+    int comfort_only = id == 0x310 || id == 0x330 || id == 0x360 || id == 0x370 ||
+                       id == 0x260 || id == 0x210;
+    if ((chassis_only && from_comfort) || (comfort_only && !from_comfort)) {
+        return;
+    }
     pthread_mutex_lock(&st.lock);
-    switch (zgw_can_id(f)) {
+    switch (id) {
     case 0x050: /* SRS_Crash */
         if (!from_comfort) { /* chassis copy: timestamp only, never a decision */
             if ((d[0] & 1) && !st.crash_active) {
@@ -292,10 +316,13 @@ static void handle(const struct zgw_can_frame *f, int from_comfort)
         printf("bcm: lights %#x ambient %d convenience %#x dimmer %d\n", (unsigned)st.lights,
                st.ambient, (unsigned)st.convenience, st.dimmer);
         break;
-    case 0x200: /* ECM_Vehicle (forwarded) */
-        st.speed_kmh = (d[0] | d[1] << 8) * 0.01;
-        st.speed_ts = now;
-        if (st.speed_kmh > MOVING_KMH) {
+    case 0x200: /* ECM_Vehicle */
+        if (from_comfort) { /* forwarded copy: speed-compensated volume */
+            st.speed_kmh = (d[0] | d[1] << 8) * 0.01;
+            st.speed_ts = now;
+        } else if (f->dlc >= 8 && zgw_e2e_checksum(0x200, d) == d[ZGW_E2E_CHECKSUM_BYTE] &&
+                   (d[0] | d[1] << 8) * 0.01 > MOVING_KMH) {
+            /* crash plausibility: "moving" only from a valid frame on the chassis bus */
             st.moving_until_ns = now + MOVING_HOLD_NS;
         }
         break;

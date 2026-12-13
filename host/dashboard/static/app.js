@@ -101,10 +101,16 @@ function renderIds(s) {
   const newest = view.alerts[0].seq;
   $("alerts").innerHTML = view.alerts.slice(0, 40).map((a) => `
     <li class="${a.seq > lastAlertSeq && lastAlertSeq ? "new" : ""}">
-      <span class="badge ${SEVERITY[a.type] || ""}">${a.type}</span>
-      vcan${a.bus} ${hex(a.id)} ×${a.count} — ${a.text}
+      <span class="badge ${SEVERITY[a.type] || ""}">${esc(a.type)}</span>
+      vcan${a.bus} ${hex(a.id)} ×${a.count} — ${esc(a.text)}
       ${a.q ? '<span class="q">→ quarantined</span>' : ""}</li>`).join("");
   lastAlertSeq = newest;
+}
+
+// Alert texts can carry attacker-chosen strings (e.g. the name a head unit
+// gave itself): never let them become markup.
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 function setActive(selector, attr, value) {
@@ -154,7 +160,7 @@ function renderSystem(s) {
       ` · firewall ${gw.drop_firewall} · quarantined now: ${gw.quarantined.length ? gw.quarantined.map(hex).join(" ") : "none"}`;
   }
   $("events").innerHTML = view.events.map((e) =>
-    `<li>${new Date(e.t * 1000).toLocaleTimeString()} — ${e.text}</li>`).join("");
+    `<li>${new Date(e.t * 1000).toLocaleTimeString()} — ${esc(e.text)}</li>`).join("");
 }
 
 // ---- latency chart: log scale, 2 series + deadline -----------------------------------------

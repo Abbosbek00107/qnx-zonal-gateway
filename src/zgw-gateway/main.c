@@ -219,7 +219,7 @@ static void *fwd_comfort_thread(void *arg)
 
 /* Comfort -> chassis request route (e.g. HU_DriveModeRequest 0x340).  The
  * gateway is the only path between the domains, so it checks every request:
- * exact length, value range (first byte 0..2, rest zero) and a token-bucket
+ * dlc of at least 1, value range (first byte 0..2, rest zero) and a token-bucket
  * rate limit.  Anything else is dropped and counted as a firewall drop. */
 static void forward_request(const struct zgw_can_frame *f, uint64_t now)
 {
@@ -430,6 +430,20 @@ static void serve(name_attach_t *att)
             continue;
         }
 
+        /* Reading statistics is open to every ZGW service. Changing what the
+         * gateway forwards is not: quarantine/release only from the IDS, and
+         * root (zgw-ctl on the console). The kernel tells us who is asking. */
+        if (msg.hdr.type == ZGW_MSG_GW_QUARANTINE || msg.hdr.type == ZGW_MSG_GW_RELEASE ||
+            msg.hdr.type == ZGW_MSG_GW_RESET_STATS) {
+            pid_t pid = 0;
+            uid_t uid = zgw_sender(rcvid, &pid);
+            if (uid != 0 && uid != ZGW_UID_IDS) {
+                fprintf(stderr, "gateway: DENIED control message %u from pid %d uid %d\n",
+                        (unsigned)msg.hdr.type, (int)pid, (int)uid);
+                MsgError(rcvid, EPERM);
+                continue;
+            }
+        }
         switch (msg.hdr.type) {
         case ZGW_MSG_GW_GET_STATS: {
             struct zgw_gw_stats st;

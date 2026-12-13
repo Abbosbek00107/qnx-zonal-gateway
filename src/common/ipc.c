@@ -71,10 +71,18 @@ int zgw_request(int *coid, const char *name, const void *req, size_t req_len, vo
                 return -1;
             }
         }
+        /* Never wait for a hung server: a stopped gateway must not stall the
+         * cluster, the IDS or the bridge until the watchdog kills them too.
+         * The kernel unblocks us after ZGW_REQUEST_TIMEOUT_MS. */
+        uint64_t limit = (uint64_t)ZGW_REQUEST_TIMEOUT_MS * ZGW_NS_PER_MS;
+        TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &limit, NULL);
         if (MsgSend(*coid, req, req_len, reply, reply_len) != -1) {
             return 0;
         }
         int err = errno;
+        if (err == ETIMEDOUT) {
+            return -1; /* keep the connection: re-opening would also wait for the server */
+        }
         name_close(*coid); /* server gone (restarted?) - reconnect once */
         *coid = -1;
         errno = err;
@@ -83,4 +91,17 @@ int zgw_request(int *coid, const char *name, const void *req, size_t req_len, vo
         }
     }
     return -1;
+}
+
+uid_t zgw_sender(int rcvid, pid_t *pid)
+{
+    struct _msg_info mi;
+    struct _client_info ci;
+    if (MsgInfo(rcvid, &mi) == -1 || ConnectClientInfo(mi.scoid, &ci, 0) == -1) {
+        return (uid_t)-1;
+    }
+    if (pid != NULL) {
+        *pid = ci.pid;
+    }
+    return ci.cred.euid;
 }

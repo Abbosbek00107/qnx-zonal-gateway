@@ -150,7 +150,10 @@ class SettingsPage(host: Host) : Page(host) {
     private fun bodyRow(key: String, title: String, desc: String): View {
         val t = Toggle(ctx)
         bodyToggles[key] = t
-        return toggleRow(t, title, desc, "BCM · QNX") { host.send("BODY $key=${if (t.on) 0 else 1}") }
+        // no BCM data = no known state to toggle from: ignore the tap
+        return toggleRow(t, title, desc, "BCM · QNX") {
+            if (host.state?.body != null) host.send("BODY $key=${if (t.on) 0 else 1}")
+        }
     }
 
     private fun sliderBlock(text: TextView, bar: View, note: String, ecu: String) = block().apply {

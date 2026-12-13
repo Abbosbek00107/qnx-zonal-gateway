@@ -118,17 +118,23 @@ rescuers can get in. The same function is also a target: a thief who can send a
 SRS (airbag unit)                zgw-gateway                 zgw-comfort (BCM)
 SRS_Crash 0x050, 20 ms,  --vcan0--> safety path (FIFO 60) --vcan1--> E2E: checksum + alive counter
 E2E protected                                                         confirm: 2 consecutive frames
-                                                                      plausible: > 5 km/h in the last 2 s
+                                                                      plausible: car in use (READY on,
+                                                                        or > 5 km/h in the last 2 s)
                                                                       -> unlock, hazard, mute audio
                                                                          BCM_Status 0x350 sent at once
 ```
 
 * The decision is made by the receiver, on the copy the gateway forwarded. The
-  BCM also reads the chassis copy, but only as a timestamp for the response time.
+  BCM also reads the chassis copy as a timestamp for the response time, and as
+  proof of origin: a crash frame that never appeared on the chassis bus (written
+  straight onto the comfort bus) is ignored. READY and the speed used for the
+  plausibility check are taken from the chassis bus only (E2E-valid speed).
 * **E2E alone is not enough.** The `fake-crash` attack sends valid checksums in
   bursts of consecutive alive counters, so inside a burst the counter check
-  passes. The plausibility rule refuses it anyway: a car that has not moved for
-  2 s cannot have crashed into anything at speed. The BCM reports the refusal to
+  passes. The plausibility rule refuses it anyway: a parked car - READY off and
+  standing still - is not in use and cannot report a crash. A car in use can,
+  even at standstill (hit from behind at a red light), so READY on is enough.
+  The BCM reports the refusal to
   the IDS (`ZGW_MSG_IDS_REPORT`, type `PLAUSIBILITY`).
 * The state is latched until the next key cycle (READY off → on).
 * Response time is measured from the first crash frame on the chassis bus to the
@@ -182,6 +188,18 @@ a fully compromised `zgw-hmi-bridge`, the only process Android can talk to, cann
 the chassis bus, not even to listen. The bridge checks this itself at start-up and
 refuses to run if it can. `scripts/privcheck.sh` shows all of it on the running target.
 
+**The other doors are closed too.** A bus ACL is worth little if a process can reach
+the buses, or the services that decide what is forwarded, some other way:
+
+| Door | Check |
+|---|---|
+| devc-vcan's UDP feed (the "physical wire" the host tools use) | only datagrams from the host address (`-s`, default `192.168.122.1`) are put on a bus; a local process sending to the port from the target (loopback or own address) is refused and logged |
+| Gateway control: quarantine, release, reset | only from the IDS (uid 622) or root; the kernel tells the gateway who is asking (`MsgInfo()` + `ConnectClientInfo()`), the message cannot claim it |
+| IDS reports from external sensors | only zgw-hmi-bridge (type `HMI`) and the BCM (type `PLAUSIBILITY`); these types never cause a quarantine |
+| Watchdog heartbeats | the pid inside a heartbeat pulse must match the sender the kernel reports, so no process can keep a hung service "alive" |
+| Chassis signals seen on the comfort bus | the VCU function, the BCM's crash plausibility and the cluster take chassis signals from the chassis bus only; copies on the comfort bus, where any comfort node can write, are ignored |
+| Head-unit client names | control characters and `" \ < > & '` are replaced before a name reaches logs, JSON or the dashboard |
+
 Two things QNX 8.0 taught us, verified on the target:
 
 * `procmgr_ability()` accepts a request to re-allow a **locked** ability and returns
@@ -201,6 +219,12 @@ by messages. The watchdog sees two failure classes:
 
 If `devc-vcan` restarts, its clients' file descriptors become invalid, they exit with
 an error and the watchdog restarts them too: recovery is automatic and ordered.
+
+A hang does not spread. Services ask each other for data with `MsgSend()` under a
+kernel timeout (`TimerTimeout()`, 100 ms, `zgw_request()` in `src/common/ipc.c`). When
+the gateway is stopped, the cluster, the IDS and the bridge get `ETIMEDOUT`, show
+"no data" for the gateway, and keep sending their own heartbeats: only the gateway is
+restarted (measured: `zgw-gateway` restarts 1, every other service 0).
 
 ## Measurement method
 

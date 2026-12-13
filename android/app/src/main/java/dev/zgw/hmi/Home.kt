@@ -106,7 +106,7 @@ class HomePage(host: Host) : Page(host) {
             }
             addView(line("Safety path", qnxSafety), ctx.lp(top = 8))
             addView(line("Intrusion detection", qnxIds), ctx.lp(top = 6))
-            addView(line("Requests from this app", qnxBridge), ctx.lp(top = 6))
+            addView(line("Head-unit requests (bridge)", qnxBridge), ctx.lp(top = 6))
             setOnClickListener { host.go(4) }
         }, ctx.lp(0, MATCH_PARENT, weight = 0.9f))
         addView(widgets, ctx.lp(h = ctx.dpi(182), top = 4))

@@ -102,7 +102,13 @@ class StatusBar(private val host: Host, onLinkTap: () -> Unit) {
     fun onState(s: VehicleState) {
         val gear = s.vehicle?.gear
         gears.forEach { it.setTextColor(if (it.text.toString() == gear) Pal.text else Pal.faint) }
-        speed.text = s.speed?.let { "%.0f km/h".format(it) } ?: ""
+        if (s.body?.crash == true) { // the BCM's post-crash response, as on the QNX cluster
+            speed.text = "CRASH · hazard on"
+            speed.setTextColor(Pal.critical)
+        } else {
+            speed.text = s.speed?.let { "%.0f km/h".format(it) } ?: ""
+            speed.setTextColor(Pal.muted)
+        }
         range.text = s.vehicle?.let { "${it.rangeEv} km" } ?: "--"
         shield.color = when (s.idsAlerts) { null -> Pal.muted; 0L -> Pal.good; else -> Pal.warning }
     }
@@ -214,6 +220,9 @@ class Dock(private val host: Host) {
             if (now > holdVol) { volume = a.vol; volText.text = "${a.vol}" }
             mute.accent = Pal.critical
             mute.active = a.mute
-        } else volText.text = "--"
+        } else {
+            volText.text = "--"
+            mute.active = false
+        }
     }
 }

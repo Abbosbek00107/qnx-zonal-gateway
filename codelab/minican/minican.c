@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <grp.h>
 #include <unistd.h>
 #include <sys/neutrino.h>
 #include <sys/procmgr.h>
@@ -179,7 +180,7 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, struct node *n)
     if (!frame_valid(text)) {
         return EINVAL;
     }
-    snprintf(bus.ring[bus.head % RING], FRAME_MAX, "%s\n", text);
+    snprintf(bus.ring[bus.head % RING], FRAME_MAX, "%.*s\n", FRAME_MAX - 2, text);
     bus.head++;
 
     /* Step 5: answer every reader that is parked in read(). */
@@ -306,7 +307,7 @@ static void drop_root(uid_t uid)
                         gone | PROCMGR_AID_INTERRUPT, gone | PROCMGR_AID_MEM_PHYS,
                         gone | PROCMGR_AID_REBOOT, gone | PROCMGR_AID_CLOCKSET,
                         PROCMGR_AID_EOL) != EOK ||
-        setgid((gid_t)uid) != 0 || setuid(uid) != 0) {
+        setgroups(0, NULL) != 0 || setgid((gid_t)uid) != 0 || setuid(uid) != 0) {
         perror("minican: drop root");
         exit(EXIT_FAILURE);
     }

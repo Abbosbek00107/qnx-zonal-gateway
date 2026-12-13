@@ -22,7 +22,7 @@ class DriveController(private val send: (String) -> Unit) {
     var listener: (() -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
-    private var countBefore = -1
+    private var countBefore = -1 // VCU request counter before our request, -1 = not seen yet
     private var bridgeOk = false
     private var lastDrive: VehicleState.Drive? = null
 
@@ -55,7 +55,12 @@ class DriveController(private val send: (String) -> Unit) {
     fun onState(d: VehicleState.Drive?) {
         lastDrive = d
         val want = pendingMode ?: return
-        if (d == null || d.count == countBefore) return
+        if (d == null) return
+        if (countBefore < 0) { // no drive data when we asked: this is the baseline, not the answer
+            countBefore = d.count
+            return
+        }
+        if (d.count == countBefore) return
         finish(when (d.result) {
             1 -> Status("${MODE_NAMES[d.mode]} accepted by the VCU", true, 3, -1)
             2 -> Status("Refused by the VCU: vehicle not READY", false, 2, 3)

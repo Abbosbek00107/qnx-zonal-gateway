@@ -36,7 +36,7 @@
  * zgw-hmi-bridge (Android's door) cannot even open the chassis bus: EACCES,
  * logged here. After attaching, devc-vcan itself drops root (zgw_drop_root).
  *
- * Usage:  devc-vcan [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-a acl]
+ * Usage:  devc-vcan [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-s sender] [-a acl]
  *
  * SPDX-License-Identifier: MIT
  */
@@ -421,14 +421,15 @@ static int vcan_open(resmgr_context_t *ctp, io_open_t *msg, struct vcan_bus *bus
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-a acl]\n"
+            "usage: %s [-n buses] [-r ring_frames] [-u udp_port] [-p udp_prio] [-s sender] [-a acl]\n"
             "  -n  number of buses /dev/vcan0..N-1 (1-%d, default %d)\n"
             "  -r  frames buffered per bus, power of two (default %d)\n"
             "  -u  UDP port for the host replay feed (default %d, 0 = off)\n"
             "  -p  SCHED_FIFO priority of the UDP ingress thread (default 0 = inherit)\n"
+            "  -s  only sender address accepted on the UDP feed (default %s, any = all)\n"
             "  -a  access control list (default %s)\n",
             prog, ZGW_VCAN_MAX_BUSES, VCAN_DEFAULT_BUSES, VCAN_DEFAULT_RING, ZGW_WIRE_PORT,
-            VCAN_ACL_DEFAULT);
+            VCAN_UDP_SENDER, VCAN_ACL_DEFAULT);
 }
 
 int main(int argc, char **argv)
@@ -436,15 +437,17 @@ int main(int argc, char **argv)
     int udp_port = ZGW_WIRE_PORT;
     int udp_prio = 0;
     const char *acl_path = VCAN_ACL_DEFAULT;
+    const char *udp_sender = VCAN_UDP_SENDER;
     int opt;
 
-    while ((opt = getopt(argc, argv, "n:r:u:p:a:h")) != -1) {
+    while ((opt = getopt(argc, argv, "n:r:u:p:s:a:h")) != -1) {
         switch (opt) {
         case 'n': bus_count = (unsigned)atoi(optarg); break;
         case 'r': ring_size = (uint32_t)strtoul(optarg, NULL, 0); break;
         case 'u': udp_port = atoi(optarg); break;
         case 'p': udp_prio = atoi(optarg); break;
         case 'a': acl_path = optarg; break;
+        case 's': udp_sender = optarg; break;
         default: usage(argv[0]); return opt == 'h' ? EXIT_SUCCESS : EXIT_FAILURE;
         }
     }
@@ -504,7 +507,7 @@ int main(int argc, char **argv)
     }
 
     /* 4. Network ingress for the host replay / attack tools. */
-    if (udp_port != 0 && vcan_udp_start((uint16_t)udp_port, udp_prio) != 0) {
+    if (udp_port != 0 && vcan_udp_start((uint16_t)udp_port, udp_prio, udp_sender) != 0) {
         return EXIT_FAILURE;
     }
 
@@ -514,8 +517,10 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    printf("devc-vcan %s: %u bus(es) /dev/vcan0..%u, ring %u frames, udp %d, acl %s (%d rules)\n",
-           ZGW_VERSION, bus_count, bus_count - 1, ring_size, udp_port, acl_path, acl_entries);
+    printf("devc-vcan %s: %u bus(es) /dev/vcan0..%u, ring %u frames, udp %d from %s, acl %s "
+           "(%d rules)\n",
+           ZGW_VERSION, bus_count, bus_count - 1, ring_size, udp_port, udp_sender, acl_path,
+           acl_entries);
 
     /* Path names attached, socket bound: root is no longer needed. */
     zgw_drop_root("devc-vcan", ZGW_UID_VCAN);

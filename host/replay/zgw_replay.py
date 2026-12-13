@@ -58,7 +58,7 @@ BATTERY_KWH = 40.0  # plug-in hybrid: battery + fuel tank
 
 
 class Vehicle:
-    def __init__(self, leak: str | None = None) -> None:
+    def __init__(self, leak: str | None = None, control: bool = False) -> None:
         self.t = 0.0
         self.speed = 0.0
         self.steer = 0.0
@@ -78,6 +78,7 @@ class Vehicle:
         self.control = {"doors": [], "driver_belt": True, "passenger": False,
                         "parked": False, "crash": False}
         self.control_mtime = 0.0
+        self.use_control = control  # only when started by the dashboard (--control)
         self.t0 = 0.0  # start of the current getting-in sequence (key cycle)
         self.park_t: float | None = None  # when the parked car came to a stop
 
@@ -91,7 +92,9 @@ class Vehicle:
             target, brake, steer = 0, 150 if self.speed > 0.5 else 30, 0
         elif self.control["parked"]:
             target, brake, steer = 0, 80, 0
-            if self.speed < 0.5 and self.park_t is None:
+            # stop first, and after a key cycle (e.g. Park right after Crash) let READY
+            # come on once, so the body controller sees the new key cycle
+            if self.speed < 0.5 and self.park_t is None and self.t - self.t0 >= 1.5:
                 self.park_t = self.t
         elif self.gear_lever != 3:  # getting in: foot on the brake until D is selected
             target, brake, steer = 0, 30, 0
@@ -139,12 +142,17 @@ class Vehicle:
 
     def apply_control(self) -> None:
         """Pick up door / belt changes the dashboard wrote to SIM_CONTROL."""
+        if not self.use_control:
+            return
         try:
-            mtime = SIM_CONTROL.stat().st_mtime
+            mtime = SIM_CONTROL.stat().st_mtime_ns
             if mtime != self.control_mtime:
-                self.control_mtime = mtime
+                new = json.loads(SIM_CONTROL.read_text())
+                if not isinstance(new, dict) or not isinstance(new.get("doors", []), list):
+                    return
+                self.control_mtime = mtime  # only after a successful parse
                 before = dict(self.control)
-                self.control.update(json.loads(SIM_CONTROL.read_text()))
+                self.control.update({k: new[k] for k in self.control if k in new})
                 # leaving "parked" or "crash" = key cycle: get in and start again
                 if (before["parked"] and not self.control["parked"]) or \
                         (before["crash"] and not self.control["crash"]):
@@ -232,7 +240,7 @@ class Vehicle:
 def run_sim(sender: Sender, args: argparse.Namespace) -> None:
     db = Database(DBC_PATH)
     routes = {cid: r for cid, r in load_routes().items() if r["src"] == BUS_CHASSIS}
-    car = Vehicle(leak=args.leak)
+    car = Vehicle(leak=args.leak, control=args.control)
     # only the messages this simulated front zone owns (e.g. VCU_DriveMode comes from QNX)
     owned = set(car.signals())
     routes = {cid: r for cid, r in routes.items() if db.messages[cid].name in owned}
@@ -312,6 +320,8 @@ def main() -> None:
     s = sub.add_parser("sim", help="simulated vehicle")
     s.add_argument("--duration", type=float, default=0, help="seconds, 0 = forever")
     s.add_argument("-v", "--verbose", action="store_true")
+    s.add_argument("--control", action="store_true",
+                   help="follow door/belt/park/crash changes from the dashboard (SIM_CONTROL file)")
     s.add_argument("--leak", choices=["FL", "FR", "RL", "RR"],
                    help="slow puncture on one tyre (TPMS warning demo)")
     lg = sub.add_parser("log", help="replay a candump -l log file")

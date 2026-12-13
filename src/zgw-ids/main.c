@@ -118,7 +118,8 @@ static struct zgw_alert *find_recent(unsigned type, uint32_t id, unsigned bus, u
 static int should_quarantine(unsigned type, uint32_t id)
 {
     if (ids.policy == POLICY_NONE || type == ZGW_ALERT_UNKNOWN_ID ||
-        type == ZGW_ALERT_TIMEOUT || type == ZGW_ALERT_FIREWALL || type == ZGW_ALERT_HMI) {
+        type == ZGW_ALERT_TIMEOUT || type == ZGW_ALERT_FIREWALL || type == ZGW_ALERT_HMI ||
+        type == ZGW_ALERT_PLAUSIBILITY) {
         return 0;
     }
     const struct zgw_route *r = zgw_routes_find(&ids.routes, id);
@@ -407,6 +408,16 @@ static void serve(name_attach_t *att)
             if (r->type < ZGW_ALERT_UNKNOWN_ID || r->type > ZGW_ALERT_LAST ||
                 r->bus >= ZGW_VCAN_MAX_BUSES) {
                 MsgError(rcvid, EINVAL);
+                break;
+            }
+            /* Only the two external sensors may report, and only their own alert
+             * type: a report can never make the IDS quarantine a bus id. */
+            uid_t uid = zgw_sender(rcvid, NULL);
+            int allowed = uid == 0 || (uid == ZGW_UID_HMI && r->type == ZGW_ALERT_HMI) ||
+                          (uid == ZGW_UID_COMFORT && r->type == ZGW_ALERT_PLAUSIBILITY);
+            if (!allowed) {
+                fprintf(stderr, "ids: DENIED report type %u from uid %d\n", r->type, (int)uid);
+                MsgError(rcvid, EPERM);
                 break;
             }
             r->text[sizeof(r->text) - 1] = '\0';

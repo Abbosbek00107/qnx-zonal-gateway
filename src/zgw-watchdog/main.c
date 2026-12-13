@@ -363,7 +363,13 @@ int main(int argc, char **argv)
         }
         if (rcvid == 0) {
             if (msg.pulse.code == ZGW_PULSE_HEARTBEAT) {
-                heartbeat((pid_t)msg.pulse.value.sival_int);
+                /* the pid in the pulse is only a claim: ask the kernel who sent it,
+                 * so no process can keep a hung service "alive" for it */
+                struct _client_info ci;
+                if (ConnectClientInfo(msg.pulse.scoid, &ci, 0) == 0 &&
+                    ci.pid == (pid_t)msg.pulse.value.sival_int) {
+                    heartbeat(ci.pid);
+                }
             } else if (msg.pulse.code == ZGW_PULSE_TICK) {
                 supervise();
             } else if (msg.pulse.code == _PULSE_CODE_DISCONNECT) {

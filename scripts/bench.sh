@@ -17,6 +17,19 @@ OUT=$ZGW_ROOT/build/bench
 CTL=$ZGW_TARGET_DIR/bin/zgw-ctl
 mkdir -p "$OUT"
 
+if pgrep -f "replay/zgw_replay.py" >/dev/null; then
+    # a second simulator would fight over the E2E counters and skew the numbers
+    echo "A vehicle simulator is already running (dashboard?). Stop it first:" >&2
+    echo "  dashboard: Stop, or pkill -f zgw_replay.py" >&2
+    exit 1
+fi
+sim=""
+cleanup() {   # Ctrl-C or error: no simulator left behind, normal stack back
+    [ -n "$sim" ] && kill "$sim" 2>/dev/null
+    "$ZGW_ROOT/scripts/stack.sh" start >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
 "$ZGW_ROOT/scripts/deploy.sh" >/dev/null
 
 run_mode() {
@@ -24,7 +37,7 @@ run_mode() {
     echo "=== gateway mode: $mode"
     "$ZGW_ROOT/scripts/stack.sh" start $args >/dev/null
     python3 "$ZGW_ROOT/host/replay/zgw_replay.py" sim --duration $((2 * T + 15)) >/dev/null 2>&1 &
-    local sim=$!
+    sim=$!
     sleep 3
 
     zgw_ssh "$CTL reset"
@@ -37,9 +50,10 @@ run_mode() {
 
     kill $sim 2>/dev/null || true
     wait $sim 2>/dev/null || true
+    sim=""
 }
 
 run_mode prioritised ""
 run_mode naive "-N"
-"$ZGW_ROOT/scripts/stack.sh" start >/dev/null   # leave the normal stack running
+# the EXIT trap leaves the normal stack running
 echo "results in $OUT"

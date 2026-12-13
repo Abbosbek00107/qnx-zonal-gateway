@@ -207,6 +207,11 @@ static void make_parent_dir(const char *path)
 static void decode(const struct zgw_can_frame *f, uint64_t now)
 {
     const uint8_t *d = f->data;
+    /* The cluster is a chassis-side display: everything but the BCM's status is
+     * taken from the chassis bus only, never from copies on the comfort bus. */
+    if (f->bus != ZGW_BUS_CHASSIS && zgw_can_id(f) != 0x350) {
+        return;
+    }
     switch (zgw_can_id(f)) {
     case 0x200: {
         if (f->dlc < 8 || zgw_e2e_checksum(0x200, d) != d[ZGW_E2E_CHECKSUM_BYTE]) {

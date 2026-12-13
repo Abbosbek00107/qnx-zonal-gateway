@@ -165,8 +165,14 @@ void zgw_heartbeat_beat(struct zgw_heartbeat *hb);
 /* Self-connection + periodic timer that delivers ZGW_PULSE_TICK to `chid`. */
 int zgw_start_tick_timer(int chid, unsigned period_ms, int pulse_prio);
 
-/* Synchronous request: connect (cached in *coid), MsgSend, reconnect on failure. */
+/* Synchronous request: connect (cached in *coid), MsgSend, reconnect on failure.
+ * Fails with ETIMEDOUT if the server does not answer within this time. */
+#define ZGW_REQUEST_TIMEOUT_MS 100
 int zgw_request(int *coid, const char *name, const void *req, size_t req_len, void *reply,
                 size_t reply_len);
+
+/* Effective uid of the process that sent message `rcvid` (asked from the kernel,
+ * not taken from the message), or (uid_t)-1. Pid in *pid if not NULL. */
+uid_t zgw_sender(int rcvid, pid_t *pid);
 
 #endif /* ZGW_IPC_H */

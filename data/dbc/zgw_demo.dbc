@@ -11,6 +11,8 @@ CM_ "Demo vehicle network for the QNX Zonal Gateway project. Designed from scrat
 BO_ 80 SRS_Crash: 8 SRS
  SG_ CrashDetected : 0|1@1+ (1,0) [0|1] "" BCM,IC
  SG_ CrashType : 1|2@1+ (1,0) [0|3] "" BCM,IC
+ SG_ Counter : 48|4@1+ (1,0) [0|15] "" BCM
+ SG_ Checksum : 56|8@1+ (1,0) [0|255] "" BCM
 
 BO_ 256 ESC_Brake: 8 ESC
  SG_ BrakePressure : 0|16@1+ (0.01,0) [0|200] "bar" GW

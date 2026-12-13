@@ -31,54 +31,71 @@ class BridgeClient(private val listener: Listener) {
     private val writer = Executors.newSingleThreadExecutor()
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
-    @Volatile private var running = false
-    private var thread: Thread? = null
+    /** The live reader thread. A stopped loop sees it is no longer current and exits. */
+    @Volatile private var thread: Thread? = null
 
     fun start() {
-        if (running) return
-        running = true
+        if (thread != null) return
         thread = Thread(::loop, "zgw-bridge").also { it.start() }
     }
 
     fun stop() {
-        running = false
-        closeSocket()
-        thread?.interrupt()
+        val t = thread ?: return
+        thread = null // the old loop exits even if it is still inside connect()
+        t.interrupt()
+        closeSocket(socket)
+    }
+
+    /** Stop for good (activity destroyed): also ends the writer thread. */
+    fun release() {
+        stop()
+        writer.shutdownNow()
     }
 
     /** Drop the current connection; the loop reconnects to the (new) host. */
-    fun reconnect() = closeSocket()
+    fun reconnect() = closeSocket(socket)
 
     fun send(line: String) {
+        if (writer.isShutdown) return
         writer.execute {
+            val s = socket
+            val o = out
             try {
-                out?.apply { write((line + "\n").toByteArray()); flush() }
+                o?.apply { write((line + "\n").toByteArray()); flush() }
                     ?: post { listener.onReply("ERR not connected") }
             } catch (e: Exception) {
                 post { listener.onReply("ERR send failed: ${e.message}") }
-                closeSocket()
+                closeSocket(s) // only the connection that failed, never a newer one
             }
         }
     }
 
+    private fun current() = thread === Thread.currentThread()
+
     private fun loop() {
         var backoff = 500L
-        while (running) {
+        while (current()) {
+            val s = Socket()
             try {
-                val s = Socket()
                 s.tcpNoDelay = true
                 s.connect(InetSocketAddress(host, port), 3000)
                 s.soTimeout = 3000 // STATE arrives every 200 ms: silence = dead link
-                socket = s
+                if (!current()) break
                 out = s.getOutputStream()
+                socket = s
                 send("HELLO android-${android.os.Build.MODEL.replace(' ', '_')}")
                 val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                 backoff = 500L
-                while (running) {
+                while (current()) {
                     val line = reader.readLine() ?: break
                     if (line.startsWith("STATE ")) {
-                        val st = VehicleState.parse(JSONObject(line.substring(6)))
-                        post { listener.onState(st) }
+                        // one malformed line is skipped, it does not drop the link
+                        val st = try {
+                            VehicleState.parse(JSONObject(line.substring(6)))
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (st != null) post { if (isLive(s)) listener.onState(st) }
                     } else if (line.startsWith("OK HELLO")) {
                         post { listener.onConnection(true, line.removePrefix("OK HELLO ")) }
                     } else {
@@ -86,11 +103,11 @@ class BridgeClient(private val listener: Listener) {
                     }
                 }
             } catch (e: Exception) {
-                if (running) post { listener.onConnection(false, "$host:$port - ${e.message ?: "error"}") }
+                if (current()) post { listener.onConnection(false, "$host:$port - ${e.message ?: "error"}") }
             } finally {
-                closeSocket()
+                closeSocket(s)
             }
-            if (running) {
+            if (current()) {
                 post { listener.onConnection(false, "reconnecting to $host:$port") }
                 try { Thread.sleep(backoff) } catch (_: InterruptedException) { }
                 backoff = (backoff * 2).coerceAtMost(4000L)
@@ -98,10 +115,16 @@ class BridgeClient(private val listener: Listener) {
         }
     }
 
-    private fun closeSocket() {
-        out = null
-        try { socket?.close() } catch (_: Exception) { }
-        socket = null
+    /** A STATE queued before a disconnect must not repaint the pages afterwards. */
+    private fun isLive(s: Socket) = socket === s
+
+    private fun closeSocket(s: Socket?) {
+        if (s == null) return
+        if (socket === s) {
+            out = null
+            socket = null
+        }
+        try { s.close() } catch (_: Exception) { }
     }
 
     private fun post(r: () -> Unit) { main.post(r) }
@@ -134,7 +157,9 @@ data class VehicleState(
     /** BCM_Status: convenience settings held by the body controller on QNX. */
     data class Body(val autoLights: Boolean, val drl: Boolean, val welcome: Boolean, val ambient: Int,
                     val autoLock: Boolean, val mirrorFold: Boolean, val childLock: Boolean,
-                    val locked: Boolean, val dimmer: Int)
+                    val locked: Boolean, val dimmer: Int,
+                    /** post-crash response of the BCM: doors unlocked, hazard lights */
+                    val crash: Boolean, val hazard: Boolean, val crashUs: Int)
     data class Gateway(val safetyAvgUs: Double, val safetyMaxUs: Double, val miss: Long,
                        val quarantined: Int, val firewallDrops: Long)
     data class Bridge(val accepted: Long, val denied: Long, val rateLimited: Long,
@@ -163,7 +188,9 @@ data class VehicleState(
                           it.getInt("src"), it.getInt("eff"), it.getInt("bass"), it.getInt("treble"),
                           it.optInt("track"), it.optInt("playing") == 1, it.optDouble("pos", 0.0))
                 },
-                drive = dr?.let { Drive(it.getInt("mode"), it.getInt("result"), it.getInt("count")) },
+                // only the three modes the VCU knows; anything else is treated as no data
+                drive = dr?.let { Drive(it.getInt("mode"), it.getInt("result"), it.getInt("count")) }
+                    ?.takeIf { it.mode in MODE_NAMES.indices },
                 vehicle = v?.let {
                     Vehicle(it.getString("gear"), it.getInt("ready") == 1, it.getDouble("soc"),
                             it.getInt("range_ev"), it.getInt("range_fuel"))
@@ -172,7 +199,8 @@ data class VehicleState(
                 body = bo?.let {
                     Body(it.getInt("auto_lights") == 1, it.getInt("drl") == 1, it.getInt("welcome") == 1,
                          it.getInt("ambient"), it.getInt("auto_lock") == 1, it.getInt("mirror_fold") == 1,
-                         it.getInt("child_lock") == 1, it.getInt("locked") == 1, it.getInt("dimmer"))
+                         it.getInt("child_lock") == 1, it.getInt("locked") == 1, it.getInt("dimmer"),
+                         it.optInt("crash") == 1, it.optInt("hazard") == 1, it.optInt("crash_us"))
                 },
                 gw = g?.let {
                     Gateway(it.getDouble("safety_avg_us"), it.getDouble("safety_max_us"),

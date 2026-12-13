@@ -23,12 +23,14 @@ unsigned vcan_bus_count(void);
 void vcan_inject_from_net(const struct zgw_can_frame *frames, size_t count);
 
 /* Start the UDP ingress thread at the given SCHED_FIFO priority (0 = inherit). */
-int vcan_udp_start(uint16_t port, int priority);
+int vcan_udp_start(uint16_t port, int priority, const char *source);
 
 /* Per-bus access control (acl.c, config/vcan.acl). */
 #include <sys/types.h>
 #define VCAN_ACL_READ  0x1u /* same bits as _IO_FLAG_RD / _IO_FLAG_WR */
 #define VCAN_ACL_WRITE 0x2u
+/* the development host on the libvirt network: the only "other ECUs" on the wire */
+#define VCAN_UDP_SENDER  "192.168.122.1"
 #define VCAN_ACL_DEFAULT "/data/zgw/etc/vcan.acl"
 
 /* Load the table; returns the number of entries or -1. */

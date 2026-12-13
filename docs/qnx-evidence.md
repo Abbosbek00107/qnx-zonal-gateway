@@ -38,6 +38,8 @@ reviewers can verify the QNX connection quickly.
 | Sandbox self-check | `open("/dev/vcan0")` must fail with `EACCES` | `src/zgw-hmi-bridge/main.c` → `main()` | Android's door refuses to run if it could reach the safety bus |
 | Least-privilege bus access | `open("/dev/vcan0", O_RDONLY)` + ACL `r` | `src/zgw-cluster/main.c` → `main()`, `config/vcan.acl` | The cluster can read the chassis bus but can never transmit on it |
 | Event-driven safety reaction | blocking `read()` on `/dev/vcan1` (deferred `MsgReply`), immediate `write()`, `MsgSend` to the IDS | `src/zgw-comfort/main.c` → `handle()`, `crash_input()` | The BCM wakes on the forwarded crash frame and unlocks within 145 µs of the confirming frame; an implausible crash is reported to the IDS |
+| Kernel-verified sender identity | `MsgInfo()` + `ConnectClientInfo()` on a received message or pulse | `src/common/ipc.c` → `zgw_sender()`, `src/zgw-gateway/main.c` → `serve()`, `src/zgw-ids/main.c`, `src/zgw-watchdog/main.c` | Only the IDS (or root) can quarantine or release ids; only the two sensors can report; heartbeats cannot be forged for another pid |
+| Bounded message passing | `TimerTimeout(_NTO_TIMEOUT_SEND \| _NTO_TIMEOUT_REPLY)` before `MsgSend()` | `src/common/ipc.c` → `zgw_request()` | A hung gateway cannot stall its clients; only the faulty service is restarted |
 | QEMU system image | `mkqnximage --type=qemu` | `scripts/vm.sh` | Reproducible QNX 8.0 target |
 | Remote debugging | `pdebug`, `ntox86_64-gdb`, `target qnx` | `scripts/debug-server.sh`, `.vscode/launch.json` | Source-level debugging on the target |
 

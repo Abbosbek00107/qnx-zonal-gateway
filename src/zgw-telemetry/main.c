@@ -66,7 +66,8 @@ static void jb(struct jbuf *j, const char *fmt, ...)
     int n = vsnprintf(j->buf + j->len, sizeof(j->buf) - j->len, fmt, ap);
     va_end(ap);
     if (n > 0) {
-        j->len += (size_t)n;
+        /* truncated: mark the buffer full; the datagram is then not sent */
+        j->len = (size_t)n < sizeof(j->buf) - j->len ? j->len + (size_t)n : sizeof(j->buf);
     }
 }
 
@@ -338,6 +339,8 @@ int main(int argc, char **argv)
         add_frames(&j);
         add_buses(&j);
         jb(&j, "}");
-        sendto(sock, j.buf, j.len, 0, (struct sockaddr *)&dst, sizeof(dst));
+        if (j.len < sizeof(j.buf)) { /* never a truncated, invalid JSON document */
+            sendto(sock, j.buf, j.len, 0, (struct sockaddr *)&dst, sizeof(dst));
+        }
     }
 }

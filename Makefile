@@ -55,7 +55,7 @@ APPS := zgw-info devc-vcan zgw-candump zgw-cansend zgw-gateway zgw-ids zgw-comfo
 # Network sockets live in libsocket on QNX.
 devc-vcan_LDLIBS     := -lsocket
 zgw-telemetry_LDLIBS := -lsocket
-zgw-hmi-bridge_LDLIBS := -lsocket
+zgw-hmi-bridge_LDLIBS := -lsocket -lm
 zgw-cluster_LDLIBS   := -lsocket
 
 # Code in src/common/*.c is linked into every app.

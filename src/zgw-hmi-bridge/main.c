@@ -36,6 +36,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include <errno.h>
+#include <math.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -135,8 +136,11 @@ static void client_send(struct client *c, const char *fmt, ...)
     }
     buf[n++] = '\n';
     pthread_mutex_lock(&c->wlock);
-    if (c->sock >= 0) {
-        (void)send(c->sock, buf, (size_t)n, 0);
+    if (c->sock >= 0 && send(c->sock, buf, (size_t)n, MSG_DONTWAIT) != n) {
+        /* A client that does not read (full socket buffer) must never block the
+         * state thread, which also sends our watchdog heartbeat: drop it. Its
+         * reader thread sees the shutdown and cleans up. */
+        shutdown(c->sock, SHUT_RDWR);
     }
     pthread_mutex_unlock(&c->wlock);
 }
@@ -219,7 +223,7 @@ static void cmd_hvac(struct client *c, char *args)
         if (strncmp(tok, "temp=", 5) == 0) {
             char *end;
             double t = strtod(tok + 5, &end);
-            if (*end != '\0' || t < 16.0 || t > 30.0) {
+            if (*end != '\0' || !isfinite(t) || t < 16.0 || t > 30.0) {
                 err = 1;
             } else {
                 half = (int)(t * 2 + 0.5);
@@ -452,6 +456,11 @@ static void handle_line(struct client *c, char *line)
     }
     if (strcmp(line, "HELLO") == 0) {
         snprintf(c->name, sizeof(c->name), "%.31s", *args ? args : "hmi");
+        for (char *q = c->name; *q; q++) { /* the name ends up in logs and JSON */
+            if (*q < 0x20 || *q > 0x7e || strchr("\"\\<>&'", *q) != NULL) {
+                *q = '_';
+            }
+        }
         client_send(c, "OK HELLO zgw-hmi-bridge %s%s", ZGW_VERSION,
                     permissive ? " permissive" : "");
         printf("client '%s' identified\n", c->name);
@@ -669,7 +678,7 @@ static void push_state(void)
     J(",\"vehicle\":");
     if (now - veh.vcu_ts < 500 * ZGW_NS_PER_MS) {
         J("{\"gear\":\"%c\",\"ready\":%d,\"soc\":%.1f,\"range_ev\":%d,\"range_fuel\":%d}",
-          "PRND"[veh.gear & 3], veh.ready, veh.soc, veh.range_ev, veh.range_fuel);
+          veh.gear <= 3 ? "PRND"[veh.gear] : '?', veh.ready, veh.soc, veh.range_ev, veh.range_fuel);
     } else {
         J("null");
     }
@@ -723,7 +732,8 @@ static void push_state(void)
     char deny[64];
     size_t k = 0;
     for (const char *p = bstat.last_deny; *p && k < sizeof(deny) - 1; p++) {
-        deny[k++] = (*p == '"' || *p == '\\') ? '\'' : *p; /* keep JSON valid */
+        /* keep JSON valid and on one line */
+        deny[k++] = (*p == '"' || *p == '\\') ? '\'' : (*p < 0x20 || *p > 0x7e) ? ' ' : *p;
     }
     deny[k] = '\0';
     J(",\"bridge\":{\"accepted\":%llu,\"denied\":%llu,\"rate_limited\":%llu,\"clients\":%u,"

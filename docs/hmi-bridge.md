@@ -51,7 +51,7 @@ STATE {"speed":30.9,
        "vehicle":{"gear":"D","ready":1,"soc":69.0,"range_ev":114,"range_fuel":366},
        "tpms":[2.32,2.32,2.42,2.42],
        "body":{"auto_lights":1,"drl":1,"welcome":1,"ambient":6,"auto_lock":1,"mirror_fold":0,
-               "child_lock":0,"locked":1,"dimmer":8},
+               "child_lock":0,"locked":1,"dimmer":8,"crash":0,"hazard":0,"crash_us":0},
        "gw":{"safety_avg_us":56.1,"safety_max_us":854.0,"miss":0,"quarantined":0,"firewall_drops":0},
        "ids":{"alerts":76,"hmi":5,"learning":0},
        "bridge":{"accepted":27,"denied":49,"rate_limited":40,"clients":1,"permissive":0,"last_deny":"…"}}
@@ -72,6 +72,9 @@ builds `HU_BodyRequest` (0x360) itself. The BCM reports its state in
   above 15 km/h and unlocks them in P.
 * `dimmer` is the display illumination level. The head unit asks for a level
   and then follows the value the BCM reports.
+* `crash`, `hazard` and `crash_us` are the BCM's post-crash response: doors
+  unlocked, hazard lights on, and how long the BCM took (µs). The app shows
+  "CRASH · hazard on" in its status bar while it lasts.
 
 The app never keeps a setting locally. A switch moves only when the ECU
 reports the new state.
