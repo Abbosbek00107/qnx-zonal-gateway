@@ -1,6 +1,10 @@
-# Demo video script (3 minutes)
+# Demo video script (under 3 minutes)
 
-The timings below were rehearsed on the QEMU target. Button names are the
+The hackathon rules require a video **shorter than 3 minutes**, in English,
+public on YouTube, showing the project running on its target, with no
+third-party trademarks or copyrighted music. This script runs **2:50**.
+
+The timings were rehearsed on the QEMU target. Button names are the
 dashboard's (<http://localhost:8080>) unless noted.
 
 ## Preparation
@@ -30,28 +34,28 @@ Then, right before recording:
 
 **Screen layout:** the instrument cluster across the top half; the dashboard
 bottom left; the emulator, or terminal 5, bottom right. Then nothing needs
-window switching, except the README diagram at 0:15.
+window switching, except the README diagram at 0:20.
 
 ## Timeline
 
 | Time | Screen | Do | Say |
 |---|---|---|---|
-| 0:00–0:15 | Cluster + dashboard, car driving | nothing | "Cars are merging dozens of ECUs into a few zonal computers, so the brakes and the infotainment now share one machine. This is a zonal gateway on QNX 8.0: the brakes always win, CAN attacks are detected, and Android can never touch the vehicle." |
-| 0:15–0:35 | README diagram, then terminal 5: `scripts/privcheck.sh` | Run privcheck. Point at the uid column, then at the `Permission denied` line. | "Every part is its own QNX process. A virtual CAN driver, written as a resource manager, exposes three buses as files. Only the watchdog stays root: every service drops to its own uid with `procmgr_ability`. The bus driver checks every open against a policy, so the Android bridge, uid 626, can't even open the chassis bus." |
-| 0:35–1:10 | Dashboard latency chart | **CPU overload 15 s**. While it runs: **Naive**, then, when the first run ends, **CPU overload** again. Back to **Prioritised**. | "Now a runaway app takes every core at priority 20. The safety path runs at 60: the latency stays at tens of microseconds, with zero deadline misses. The same software without priorities: seconds of delay, half the frames lost." |
-| 1:10–1:30 | Cluster + dashboard alerts | **Spoof speed** | "An attacker on the bus forges the vehicle speed. The IDS sees the bad checksum and the gateway quarantines it. The driver display runs on QNX too: the forged speed never reaches it. It switches to the wheel speeds and turns amber." |
-| 1:30–1:35 | Cluster | **Cabin → Crash** | "Now a crash. The airbag unit reports it; the body controller on QNX unlocks every door, switches the hazard lights on and mutes the radio for the emergency call." The banner shows the response time. |
-| 1:35–1:50 | Cluster | Wait 3 s, **Crash** again (new key cycle), wait 5 s, **Park & walk away** | "That took about a hundred and fifty microseconds after the confirming frame. But the same function is what a thief wants. The driver parks and walks away..." |
-| 1:50–2:00 | Cluster | Wait for the lock lamp (≈ 10 s after Park) | "...the car locks itself. Now the thief forges the crash signal." |
-| 2:00–2:10 | Cluster + dashboard alerts | **Fake crash → unlock** | "The checksum is right and the counters are consecutive, so the end-to-end protection is fooled. But the body controller asks a second question: a parked, switched-off car can't have crashed. Refused, the doors stay locked, and the IDS raises a plausibility alert." Then **Reset stats**: the car drives again. |
-| 2:10–2:40 | **Android app** + cluster | Change the temperature. **Drive → Sport**: the request path lights up and the cluster turns SPORT. Then **Send brake frame** → **DENIED BY QNX**. | "Real cockpits run Android in its own VM. This head unit never touches CAN: it talks to one QNX service, the trust boundary. Drive mode is a powertrain function: Android only asks, QNX checks twice, the VCU decides. A hacked Android sends a brake frame: denied, and reported." |
-| 2:40–2:52 | Dashboard services table | **Hang gateway** | "If a service hangs, the watchdog notices the missing heartbeat pulses within a second and restarts it." |
-| 2:52–3:00 | README / repo | nothing | "Open source under MIT, with a codelab on writing a QNX resource manager. Thanks!" |
+| 0:00–0:20 | Cluster + dashboard, car driving | nothing | "Thieves have stolen cars by unplugging a headlight and injecting CAN messages, because CAN can't tell who sent a frame. And cars now run the brakes and the infotainment on one zonal computer. This is a zonal gateway on QNX 8.0: the brakes always win, attacks are caught, and Android never touches the vehicle." |
+| 0:20–0:35 | README diagram, then terminal 5: `scripts/privcheck.sh` | Run privcheck. Point at the uid column, then at the `Permission denied` line. | "Every part is its own QNX process. The CAN driver is a resource manager. Only the watchdog is root; every service has its own uid, and the driver checks every open, so the Android bridge can't even open the chassis bus." |
+| 0:35–1:05 | Dashboard latency chart | **CPU overload 15 s**. Halfway: **Naive**. When it ends: **Prioritised**. | "Now a runaway app takes every core. The safety path runs at priority 60: tens of microseconds, zero deadline misses. The same software without priorities: seconds of delay, half the frames lost. That is what a real-time OS buys you." |
+| 1:05–1:20 | Cluster + dashboard alerts | **Spoof speed** | "An attacker forges the vehicle speed. The IDS sees the bad checksum and the gateway quarantines it. The cluster never shows the fake value: it switches to the wheel speeds and turns amber." |
+| 1:20–1:25 | Cluster | **Cabin → Crash** | "A crash: the body controller unlocks every door, hazards on, radio muted for the emergency call." The banner shows the response time. |
+| 1:25–1:40 | Cluster | Wait 3 s, **Crash** again (new key cycle), wait 5 s, **Park & walk away** | "About a hundred and fifty microseconds. But that's exactly what a thief wants. The driver parks and walks away..." |
+| 1:40–1:50 | Cluster | Wait for the lock lamp (≈ 10 s after Park) | "...the car locks itself. Now the thief forges the crash signal." |
+| 1:50–2:00 | Cluster + dashboard alerts | **Fake crash → unlock** | "Valid checksum, valid counters. But a parked, switched-off car can't have crashed. Refused, doors stay locked, plausibility alert." Then **Reset stats**: the car drives again. |
+| 2:00–2:28 | **Android app** + cluster | Change the temperature. **Drive → Sport**: the request path lights up and the cluster turns SPORT. Then **Send brake frame** → **DENIED BY QNX**. | "This Android head unit never touches CAN. It talks to one QNX service, the trust boundary. Drive mode: Android only asks, QNX checks, the VCU decides. A hacked Android sends a brake frame: denied, and reported." |
+| 2:28–2:38 | Dashboard services table | **Hang gateway** | "If a service hangs, the watchdog misses its heartbeat pulses and restarts only that service, in under a second." |
+| 2:38–2:50 | README "Why QNX" table | nothing | "Message passing, resource managers, real-time priorities and kernel-checked identity: all QNX. Open source, with a codelab. Thank you!" |
 
-**If the run is long,** shorten the CPU overload segment: skip the
-prioritised run and show only Naive, then Prioritised.
+**If the run is long,** shorten the CPU overload segment to Naive only, then
+Prioritised.
 
-**Without the emulator** (low RAM), in the 2:10 segment use the dashboard
+**Without the emulator** (low RAM), in the 2:00 segment use the dashboard
 buttons **Android HMI → brake** and **Android HMI flood**. They send the same
 commands through `host/hmi/zgw_hmi_client.py`; terminal 5 can run
 `python3 host/hmi/zgw_hmi_client.py watch` to show the replies.
@@ -76,11 +80,17 @@ commands through `host/hmi/zgw_hmi_client.py`; terminal 5 can run
 | No chime | The browser blocks sound until a click | Click the cluster page once |
 | Android dot red | `bridge_forward.py` is not running, or the stack was restarted | Start terminal 4 again; the app reconnects by itself |
 
-## Recording tips
+## Recording
 
-* Record at 1440×900, hide bookmarks, and zoom the browser to 110 %.
-* Keep the terminal font large.
-* Shrink the emulator window so its text is still readable next to the
+* **Screen recording with a voice-over** is enough; no camera is needed.
+  [OBS Studio](https://obsproject.com) records the whole screen and the
+  microphone together. Use 1920×1080, 30 fps, MP4.
+* Recording the screen first and the voice afterwards is fine too: the
+  Clipchamp editor in Windows 11 can add a voice track, trim pauses and burn
+  in English subtitles. Keep the final cut under 2:55.
+* Hide bookmarks, zoom the browser to 110 %, keep the terminal font large, and
+  shrink the emulator window so its text is still readable next to the
   dashboard.
-* Upload to YouTube (public or unlisted) and paste the link into the Devpost
-  submission.
+* No background music (or only royalty-free music), and no third-party logos.
+* Upload to YouTube as **Public** (unlisted is not enough) and paste the link
+  into the Devpost submission.
