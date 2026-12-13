@@ -397,6 +397,7 @@ static void drop_root(uid_t uid)
             gone | PROCMGR_AID_INTERRUPT, gone | PROCMGR_AID_MEM_PHYS,
             gone | PROCMGR_AID_REBOOT,    gone | PROCMGR_AID_CLOCKSET,
             PROCMGR_AID_EOL) != EOK ||
+        setgroups(0, NULL) != 0 ||            /* root's extra groups too */
         setgid(uid) != 0 || setuid(uid) != 0) {
         perror("minican: drop root");
         exit(EXIT_FAILURE);
