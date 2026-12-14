@@ -5,7 +5,9 @@ The brakes stay on time, forged frames get caught, and the infotainment system c
 
 Built for the [QNX Global Hackathon](https://qnx.devpost.com), category **Automotive & Mobility**.
 
-![Instrument cluster on QNX during a crash: doors unlocked, hazard lights on](docs/img/cluster-crash.png)
+**▶ [Demo video (2:48)](https://youtu.be/R93IJlB-UFM)**
+
+[![Demo video: QNX Zonal Gateway](docs/img/cluster-crash.png)](https://youtu.be/R93IJlB-UFM)
 
 ## The problem
 
